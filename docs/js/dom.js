@@ -237,12 +237,17 @@
     if (cents != null && cents !== 0) el.value = F.money(cents, { bare: true });
     return el;
   }
-  // Caixa de texto livre (nome de conta, de simulação ou de compra, categoria...) com o CORRETOR ORTOGRÁFICO LIGADO.
-  // No Android (WebView do APK) o corretor só aparece se a página pedir: sem spellcheck="true" ele fica desligado.
+  // Caixa de texto livre (nome de conta, de simulação ou de compra, categoria, loja, modelo...) com o CORRETOR LIGADO.
+  // Dois cuidados, porque o Android (WebView do APK e Chrome) lê os dois:
+  //  - spellcheck="true": sem ele o corretor fica desligado no WebView do APK;
+  //  - NÃO pôr autocomplete="off": o Chromium transforma isso em TYPE_TEXT_FLAG_NO_SUGGESTIONS e o TECLADO deixa de
+  //    sugerir e de corrigir, mesmo com spellcheck ligado. Por isso esta função não o põe (o teste tests/corretor.test.js
+  //    barra quem puser). A caixa continua fora de formulário e sem nome, então o navegador não guarda histórico dela.
+  // Nome de pessoa, de loja ou modelo: passe { autocorrect: 'off' } (o teclado sugere, mas não troca a palavra sozinho).
   // Não use em senha, e-mail, código ou valor (corretor ali só atrapalha): esses seguem com h('input', ...).
   // Uma caixa nova de texto livre precisa usar esta função; o teste tests/corretor.test.js avisa se esquecer.
   function textInput(extra) {
-    var attrs = { 'class': 'entrada', type: 'text', autocomplete: 'off', spellcheck: 'true', autocorrect: 'on' };
+    var attrs = { 'class': 'entrada', type: 'text', spellcheck: 'true', autocorrect: 'on' };
     if (extra) for (var k in extra) attrs[k] = extra[k];
     return h('input', attrs);
   }

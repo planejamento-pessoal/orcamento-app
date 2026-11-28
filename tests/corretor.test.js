@@ -1,6 +1,8 @@
 'use strict';
 // Corretor ortográfico (1.6.1): as caixas de texto livre (nome de conta, de simulação e de compra, categoria)
 // pedem o corretor do aparelho. No Android (WebView do APK) ele só aparece se a página pedir (spellcheck="true").
+// ATENÇÃO: autocomplete="off" no Chromium/Android vira TYPE_TEXT_FLAG_NO_SUGGESTIONS (ImeUtils.computeEditorInfo): o teclado
+// deixa de sugerir e de corrigir, mesmo com spellcheck="true". Por isso as caixas com corretor NÃO podem ter autocomplete="off".
 // Senha, e-mail, código do convite e valores NÃO ganham corretor. Só dados inventados e sem rede.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -31,7 +33,7 @@ function carregaDom() {
   return window.App.dom;
 }
 
-test('dom.textInput: liga o corretor (spellcheck e autocorrect), mantém o resto e repassa o que vier', () => {
+test('dom.textInput: liga o corretor (spellcheck e autocorrect), NÃO põe autocomplete=off, mantém o resto e repassa o que vier', () => {
   const d = carregaDom();
   const calls = [];
   const x = d.textInput({ maxlength: 80, placeholder: 'Ex.: Nubank', value: 'Enel', 'aria-label': 'Nome', on: { input: (e) => calls.push(e) } });
@@ -40,7 +42,7 @@ test('dom.textInput: liga o corretor (spellcheck e autocorrect), mantém o resto
   assert.equal(x.attrs['class'], 'entrada');
   assert.equal(x.attrs.spellcheck, 'true');
   assert.equal(x.attrs.autocorrect, 'on');
-  assert.equal(x.attrs.autocomplete, 'off');   // continua sem o histórico/preenchimento automático do navegador
+  assert.equal(x.attrs.autocomplete, undefined);   // autocomplete=off desligaria as sugestões do teclado no Android
   assert.equal(x.attrs.maxlength, '80');
   assert.equal(x.attrs.placeholder, 'Ex.: Nubank');
   assert.equal(x.attrs['aria-label'], 'Nome');
@@ -64,20 +66,39 @@ test('campo de valor (dinheiro) não ganha corretor', () => {
   assert.equal(m.attrs.inputmode, 'decimal');
 });
 
-test('telas: nome do item (editar e novo), nome da simulação, nome da compra e categoria usam d.textInput', () => {
+test('telas: nome do item (editar e novo), simulação, compra, categoria, loja, modelo e lembrete do convite usam d.textInput', () => {
   const sheets = read('docs', 'js', 'sheets.js');
   const sim = read('docs', 'js', 'sim-view.js');
+  const account = read('docs', 'js', 'account-view.js');
   assert.equal((sheets.match(/\bd\.textInput\(/g) || []).length, 2, 'sheets.js: nome do item ao editar e ao criar');
-  assert.equal((sim.match(/\bd\.textInput\(/g) || []).length, 3, 'sim-view.js: nome da simulação, nome da compra e categoria');
+  assert.equal((sim.match(/\bd\.textInput\(/g) || []).length, 5, 'sim-view.js: nome da simulação, nome da compra, categoria, loja e modelo');
+  assert.equal((account.match(/\bd\.textInput\(/g) || []).length, 1, 'account-view.js: lembrete do convite');
   assert.match(sheets, /var name = d\.textInput\(\{ maxlength: 80, value: item\.name \}\);/);
   assert.match(sheets, /var name = d\.textInput\(\{ maxlength: 80, placeholder: 'Ex\.: Nubank, Internet, Salário' \}\);/);
   assert.match(sim, /var cat = d\.textInput\(\{ maxlength: 40,/);
+  // nomes de loja/pessoa, modelo e lembrete: o teclado sugere, mas não troca a palavra sozinho
+  assert.match(sim, /var sup = d\.textInput\(\{ maxlength: 80, autocorrect: 'off',/);
+  assert.match(sim, /var mod = d\.textInput\(\{ maxlength: 80, autocorrect: 'off',/);
+  assert.match(account, /var nota = d\.textInput\(\{ maxlength: 120, autocorrect: 'off',/);
+});
+
+test('nenhuma caixa com corretor (d.textInput) pede autocomplete="off": no Android isso desliga o teclado inteligente', () => {
+  const dir = path.join(root, 'docs', 'js');
+  for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.js'))) {
+    read('docs', 'js', f).split('\n').forEach((linha, i) => {
+      if (/\bd\.textInput\(/.test(linha)) assert.doesNotMatch(linha, /autocomplete\s*:\s*'off'/, `${f}:${i + 1} usa d.textInput com autocomplete off`);
+    });
+  }
+  // e a própria função não pode trazê-lo de fábrica
+  const dom = read('docs', 'js', 'dom.js');
+  const corpo = dom.slice(dom.indexOf('function textInput('), dom.indexOf('// Grupo de botões'));
+  assert.doesNotMatch(corpo, /autocomplete\s*:/);
 });
 
 test('guarda: nenhuma caixa de texto livre nova pode ficar sem decisão (usar d.textInput ou entrar na lista de exceções)', () => {
-  // Exceções de propósito (corretor ali só atrapalha ou o campo é um código): nome da pessoa no cadastro,
-  // código do convite (2 telas), lembrete do convite ("Ex.: Maria"), loja/pessoa e modelo da compra.
-  const EXCECOES = { 'auth-view.js': 3, 'account-view.js': 1, 'sim-view.js': 2 };
+  // Exceções de propósito (corretor ali só atrapalha): nome da pessoa no cadastro (autocomplete=name, do navegador) e
+  // código do convite (2 telas: maiúsculas, sem sugestão).
+  const EXCECOES = { 'auth-view.js': 3 };
   const dir = path.join(root, 'docs', 'js');
   const achou = {};
   for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.js'))) {

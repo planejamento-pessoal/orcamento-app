@@ -445,8 +445,8 @@
     var tot = d.moneyInput(p0.inst_total != null ? E.cents(p0.inst_total) : 0, { 'aria-label': 'Total parcelado' });
     var nParc = h('input', { 'class': 'entrada', type: 'number', inputmode: 'numeric', min: 2, max: 120, placeholder: 'Sem parcelas', 'aria-label': 'Número de parcelas', value: p0.inst_count ? String(p0.inst_count) : '' });
     var cat = d.textInput({ maxlength: 40, placeholder: 'Ex.: Eletro, Móvel, Reforma', value: p0.category || '' });
-    var sup = h('input', { 'class': 'entrada', type: 'text', maxlength: 80, autocomplete: 'off', placeholder: 'Loja, site ou pessoa', value: p0.supplier || '' });
-    var mod = h('input', { 'class': 'entrada', type: 'text', maxlength: 80, autocomplete: 'off', placeholder: 'Modelo (opcional)', value: p0.model || '' });
+    var sup = d.textInput({ maxlength: 80, autocorrect: 'off', placeholder: 'Loja, site ou pessoa', value: p0.supplier || '' });
+    var mod = d.textInput({ maxlength: 80, autocorrect: 'off', placeholder: 'Modelo (opcional)', value: p0.model || '' });
     var execM = App.sheets.monthField('Mês previsto', monthOf(p0.exec_month), {
       allowEmpty: true, placeholder: 'Sem mês definido', emptyLabel: 'Sem mês', fallback: F.currentMonth(), onChange: function () { refresh(); },
       help: 'Em que mês você pretende comprar. Se o mês já passou, o app avalia a partir de hoje.'
