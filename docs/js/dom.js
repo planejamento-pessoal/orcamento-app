@@ -237,6 +237,20 @@
     if (cents != null && cents !== 0) el.value = F.money(cents, { bare: true });
     return el;
   }
+  // Caixa de texto livre (nome de conta, de simulação ou de compra, categoria, loja, modelo...) com o CORRETOR LIGADO.
+  // Dois cuidados, porque o Android (WebView do APK e Chrome) lê os dois:
+  //  - spellcheck="true": sem ele o corretor fica desligado no WebView do APK;
+  //  - NÃO pôr autocomplete="off": o Chromium transforma isso em TYPE_TEXT_FLAG_NO_SUGGESTIONS e o TECLADO deixa de
+  //    sugerir e de corrigir, mesmo com spellcheck ligado. Por isso esta função não o põe (o teste tests/corretor.test.js
+  //    barra quem puser). A caixa continua fora de formulário e sem nome, então o navegador não guarda histórico dela.
+  // Nome de pessoa, de loja ou modelo: passe { autocorrect: 'off' } (o teclado sugere, mas não troca a palavra sozinho).
+  // Não use em senha, e-mail, código ou valor (corretor ali só atrapalha): esses seguem com h('input', ...).
+  // Uma caixa nova de texto livre precisa usar esta função; o teste tests/corretor.test.js avisa se esquecer.
+  function textInput(extra) {
+    var attrs = { 'class': 'entrada', type: 'text', spellcheck: 'true', autocorrect: 'on' };
+    if (extra) for (var k in extra) attrs[k] = extra[k];
+    return h('input', attrs);
+  }
   // Grupo de botões (um escolhido). opts: [{v, t}]
   function segmented(opts, value, onChange, label) {
     var cur = value, el = h('div', { 'class': 'seg', role: 'group', 'aria-label': label || null });
@@ -310,7 +324,7 @@
   App.dom = {
     h: h, s: s, clear: clear, icon: icon, statusIcon: statusIcon, STATUS_TXT: STATUS_TXT, toast: toast,
     openSheet: openSheet, closeAllSheets: closeAllSheets, sheetsOpen: sheetsOpen, confirmBox: confirmBox, pickMonth: pickMonth,
-    field: field, moneyInput: moneyInput, segmented: segmented, checkRow: checkRow, chave: chave, chaveRow: chaveRow,
+    field: field, moneyInput: moneyInput, textInput: textInput, segmented: segmented, checkRow: checkRow, chave: chave, chaveRow: chaveRow,
     copyText: copyText, shareText: shareText, debounce: debounce
   };
 })(window.App = window.App || {});

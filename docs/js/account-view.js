@@ -400,7 +400,7 @@
     var dias = h('select', { 'class': 'entrada' });
     [1, 3, 7, 15, 30].forEach(function (n) { dias.appendChild(h('option', { value: String(n), text: n === 1 ? '1 dia' : n + ' dias' })); });
     dias.value = '7';
-    var nota = h('input', { 'class': 'entrada', type: 'text', maxlength: 120, autocomplete: 'off', placeholder: 'Ex.: Maria' });
+    var nota = d.textInput({ maxlength: 120, autocorrect: 'off', placeholder: 'Ex.: Maria' });
     var ajuda = h('div', { 'class': 'ajuda' });
     var err = h('p', { 'class': 'erro-txt', role: 'alert', hidden: true });
     function help() { ajuda.textContent = ROLE_HELP[papel.get()]; }
