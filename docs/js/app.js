@@ -6,7 +6,7 @@
 (function (App) {
   'use strict';
   var d = App.dom, F = App.fmt, E = window.Engine, D = App.data, h = d.h;
-  App.version = '1.6.1';
+  App.version = '1.6.2';
   App.views = App.views || {};
 
   var state = App.state = {
@@ -121,8 +121,14 @@
   var S99_ABRIR_MS = 5 * 60 * 1000;     // ao voltar para o app, não repete a conferência antes disso
   var S99_ESPERA_MS = 30 * 1000;        // o banco só aceita outra leitura manual 30 s depois da anterior
   var S99_HORA_MS = 60 * 60 * 1000;     // e só uma leitura automática por hora
+  // Acompanhamento depois de "Abrir MeuPluggy" (mais abaixo): quantas conferências, de quanto em quanto tempo e até quando.
+  var S99_SEGUE_MAX = 6;                    // conferências por pedido
+  var S99_SEGUE_GAP_MS = 30 * 1000;         // entre uma e outra (o banco não aceita menos que isso entre leituras manuais)
+  var S99_SEGUE_VALE_MS = 30 * 60 * 1000;   // passados 30 min do toque em "Abrir MeuPluggy", o app não confere mais sozinho
+  var S99_SEGUE_INICIO_MS = 15 * 1000;      // se a tela ainda estiver à vista 15 s depois do toque (janela dividida), começa mesmo assim
+  var S99_SEGUE_TENTA = ['intervalo', 'em_andamento', 'sem_resposta_da_funcao', 'pluggy_indisponivel', 'banco_indisponivel'];   // falhas que podem passar sozinhas: as outras param
   function s99() {
-    return state.saldo99 || (state.saldo99 = { installed: null, rows: [], loading: false, opening: false, openedAt: 0, until: 0, msg: null, err: null });
+    return state.saldo99 || (state.saldo99 = { installed: null, rows: [], loading: false, opening: false, openedAt: 0, until: 0, msg: null, err: null, lastCode: null, follow: null });
   }
   // ── saldo real: a leitura da 99Pay como ponto de partida do mês atual ──
   // O motor só usa o saldo lido se ele vier em state.data.saldoReal (veja engine.js). Quem põe e tira isso é a função
@@ -159,6 +165,7 @@
     if (!uid || !S || !App.isAdmin() || S.installed !== true || S.loading) return Promise.resolve(false);
     if (manual && S.until > Date.now()) {   // ainda dentro do intervalo: nem pergunta ao servidor
       S.msg = { text: D.saldo99Text('intervalo', Math.ceil((S.until - Date.now()) / 1000)), erro: false };
+      S.lastCode = 'intervalo';
       s99Draw();
       return Promise.resolve(false);
     }
@@ -167,6 +174,7 @@
     return D.readSaldo99(origem).then(function (r) {
       if (!state.user || state.user.id !== uid || state.saldo99 !== S) return false;   // a pessoa saiu (ou perdeu o acesso) enquanto lia
       S.loading = false;
+      S.lastCode = r.ok ? 'ok' : r.code;   // o acompanhamento (abaixo) olha isto para decidir se continua
       if (r.ok) {
         var agora = new Date().toISOString();   // já mostra o resultado; a releitura abaixo confirma com o que está no banco
         S.rows = [{ id: null, source: origem, requested_at: agora, finished_at: agora, ok: true, balance_cents: r.cents, data_as_of: r.dataAt, item_status: r.itemStatus, error: null }].concat(S.rows);
@@ -185,6 +193,7 @@
       return D.loadSaldo99().then(function (lr) {
         if (state.saldo99 !== S) return false;
         if (lr.ok) { S.installed = lr.installed; if (lr.installed) S.rows = lr.rows; s99Draw(); }
+        followArrival(S);   // esta leitura (ou qualquer outra) trouxe o dado novo que o acompanhamento esperava?
         return !!r.ok;
       });
     });
@@ -209,6 +218,85 @@
       App.saldo99Read('ao_abrir');
     });
   }
+
+  // ── acompanhamento depois de "Abrir MeuPluggy" ─────────────────────────
+  // O MeuPluggy atualiza sozinho mais ou menos uma vez por dia; quem toca em "Atualizar" lá recebe o dado novo em segundos
+  // ou poucos minutos. Para a pessoa não ficar voltando e tocando em "Ler agora": ao tocar em "Abrir MeuPluggy" o app anota
+  // de que dado partiu e, quando a pessoa VOLTA para o app, confere sozinho (de 30 em 30 s, no máximo 6 vezes) até chegar um
+  // dado mais novo. Cada conferência é uma leitura "manual" comum, então todos os limites do banco continuam valendo (30 s
+  // entre leituras, 30 por dia). Só na memória, só para o admin, e nunca com o app fora da tela.
+  var SEGUE_TEMPO = 'O MeuPluggy ainda não mandou dado novo. Às vezes ele demora mais: toque em Ler agora daqui a pouco.';
+  function followClear(f) { if (f && f.timer) { clearTimeout(f.timer); f.timer = null; } }
+  // Acaba (bem, mal ou a pedido) e deixa o aviso final no cartão. Sem texto: mantém o aviso que já estava lá.
+  function followEnd(S, f, text) {
+    followClear(f);
+    f.on = false;
+    if (S.follow === f) S.follow = null;
+    if (text) S.msg = { text: text, erro: false };
+    s99Draw();
+  }
+  // Chegou um dado mais novo que o do toque em "Abrir MeuPluggy"? Então o acompanhamento acabou bem. É chamada depois de
+  // TODA leitura (a do próprio acompanhamento, o "Ler agora" e a automática), por isso o aviso aparece na hora.
+  function followArrival(S) {
+    var f = S.follow;
+    if (!f || !f.on) return false;
+    var sum = D.saldo99Summary(S.rows, Date.now()), t = sum.has ? F.toMs(sum.dataAt) : NaN;
+    if (isNaN(t) || (f.base != null && t <= f.base)) return false;
+    followEnd(S, f, 'Chegou dado novo do MeuPluggy: ' + F.money(sum.cents) + '.');
+    return true;
+  }
+  function followStep(S, f) {
+    f.timer = null;
+    if (state.saldo99 !== S || S.follow !== f || !f.on) return;
+    if (!state.user || !App.isAdmin() || S.installed !== true) return followEnd(S, f, '');
+    if (document.hidden) { f.on = false; return; }   // saiu da tela: espera a volta (o que sobrou das conferências fica guardado)
+    if (followArrival(S)) return;
+    if (f.tries >= S99_SEGUE_MAX) return followEnd(S, f, SEGUE_TEMPO);
+    f.tries++;
+    f.text = 'Conferindo se o MeuPluggy já atualizou… (' + f.tries + ' de ' + S99_SEGUE_MAX + ')';
+    S.lastCode = null;   // sem leitura nova (já tem outra em andamento, por exemplo), não vale o motivo da anterior
+    App.saldo99Read('manual').then(function () {
+      if (state.saldo99 !== S || S.follow !== f || !f.on) return;   // acabou (chegou o dado, a pessoa parou ou saiu) enquanto lia
+      var code = S.lastCode;
+      if (code && code !== 'ok' && S99_SEGUE_TENTA.indexOf(code) < 0) return followEnd(S, f, '');   // falha que não passa sozinha: o aviso do cartão já explica
+      if (f.tries >= S99_SEGUE_MAX) return followEnd(S, f, SEGUE_TEMPO);
+      f.timer = setTimeout(function () { followStep(S, f); }, Math.max(S99_SEGUE_GAP_MS, S.until - Date.now() + 500));
+    });
+  }
+  // A pessoa voltou para o app (ou ele voltou à tela): começa, ou continua, as conferências que ainda faltam.
+  function followResume() {
+    var S = state.saldo99, f = S && S.follow;
+    if (!f || f.on || document.hidden || !state.user || !App.isAdmin() || S.installed !== true) return;
+    followClear(f);                                    // o relógio de segurança do toque, se ainda estiver de pé
+    if (Date.now() - f.t0 > S99_SEGUE_VALE_MS) { S.follow = null; s99Draw(); return; }   // faz tempo demais: a pessoa pede de novo
+    f.on = true;
+    followStep(S, f);
+  }
+  // A pessoa saiu do app (foi para o MeuPluggy ou para outro app): não confere escondido.
+  function followPause() {
+    var S = state.saldo99, f = S && S.follow;
+    if (!f || !f.on) return;
+    followClear(f);
+    f.on = false;
+  }
+  App.saldo99Resume = followResume;   // a tela avisa se o app voltou ou saiu (ligado a visibilitychange e focus em App.boot)
+  App.saldo99Pause = followPause;
+  // Toque em "Abrir MeuPluggy": o link abre normalmente; aqui só se anota de que dado se parte e se arma o acompanhamento,
+  // que começa quando o app voltar à tela (ou, se ele nunca saiu dela, 15 s depois).
+  App.saldo99Follow = function () {
+    var S = state.saldo99;
+    if (!S || S.installed !== true || !App.isAdmin()) return;
+    if (S.follow) { followClear(S.follow); S.follow.on = false; }
+    var sum = D.saldo99Summary(S.rows, Date.now()), t = sum.has ? F.toMs(sum.dataAt) : NaN;
+    var f = S.follow = { t0: Date.now(), base: isNaN(t) ? null : t, tries: 0, on: false, text: '', timer: null };
+    S.msg = null;
+    f.timer = setTimeout(function () { f.timer = null; followResume(); }, S99_SEGUE_INICIO_MS);
+  };
+  // Botão "Parar de conferir".
+  App.saldo99FollowStop = function () {
+    var S = state.saldo99, f = S && S.follow;
+    if (f) followEnd(S, f, 'Parei de conferir. Toque em Ler agora quando quiser.');
+  };
 
   // Apaga deste aparelho a cópia do orçamento e do perfil (sair, ser bloqueado, sessão que caiu).
   function wipeLocal(uid) { if (uid) { D.clearCache(uid); D.store.del(profileKey(uid)); } }
@@ -361,8 +449,11 @@
       });
     } else App.resume();
     document.addEventListener('visibilitychange', function () {
-      if (!document.hidden && state.user && state.data && Date.now() - state.lastLoad > 30000 && !d.sheetsOpen()) App.reload(true);
+      if (document.hidden) { followPause(); return; }
+      followResume();                         // voltou do MeuPluggy: confere sozinho o que faltava (só se a pessoa tocou em "Abrir MeuPluggy")
+      if (state.user && state.data && Date.now() - state.lastLoad > 30000 && !d.sheetsOpen()) App.reload(true);
     });
+    window.addEventListener('focus', followResume);   // alguns aparelhos só avisam a volta por aqui; repetir é inofensivo
     window.addEventListener('online', function () { if (state.user && state.data) App.reload(true); });
   };
 })(window.App = window.App || {});

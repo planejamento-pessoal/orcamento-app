@@ -119,8 +119,8 @@ test('e-mail, senha e código do convite continuam sem corretor', () => {
   assert.doesNotMatch(read('docs', 'js', 'account-view.js'), /type: 'password'[^}]*spellcheck: 'true'/);
 });
 
-test('versão 1.6.1 e só arquivos que já existiam: index.html, sw.js e a lista de arquivos ficam como estão', () => {
-  assert.match(read('docs', 'js', 'app.js'), /App\.version = '1\.6\.1';/);
+test('só arquivos que já existiam (desde a 1.6.1): index.html, sw.js e a lista de arquivos ficam como estão', () => {
+  assert.match(read('docs', 'js', 'app.js'), /App\.version = '1\.6\.[1-9]\d*';/);
   const idx = read('docs', 'index.html');
   assert.doesNotMatch(idx, /corretor|textInput/);          // o carregador não precisa saber disso
   assert.equal(fs.existsSync(path.join(root, 'docs', 'js', 'corretor.js')), false);

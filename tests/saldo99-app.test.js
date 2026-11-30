@@ -416,13 +416,18 @@ test('app.js: a leitura automática só roda para o admin, com internet, e é qu
   const a = read('docs', 'js', 'app.js');
   assert.match(a, /function saldo99OnOpen\(\) \{\s*if \(!state\.user \|\| !App\.isAdmin\(\) \|\| state\.offline \|\| !state\.data\) return;/);
   assert.match(a, /App\.saldo99Read\('ao_abrir'\)/);
-  assert.equal([...a.matchAll(/App\.saldo99Read\('manual'\)/g)].length, 0, 'o botão manual mora no cartão (month-view.js)');
+  // o botão manual mora no cartão (month-view.js); em app.js só o acompanhamento depois de "Abrir MeuPluggy" (1.6.2) lê como
+  // "manual", e só dentro do bloco dele (os testes dele estão em tests/saldo99-acompanha.test.js)
+  const manuais = [...a.matchAll(/App\.saldo99Read\('manual'\)/g)];
+  assert.equal(manuais.length, 1, 'só o acompanhamento lê como manual dentro do app.js');
+  const ini = a.indexOf('// ── acompanhamento depois de "Abrir MeuPluggy"'), fim = a.indexOf('// Apaga deste aparelho');
+  assert.ok(ini > 0 && fim > ini && manuais[0].index > ini && manuais[0].index < fim, 'e essa leitura está dentro do bloco do acompanhamento');
   assert.match(read('docs', 'js', 'month-view.js'), /App\.saldo99Read\('manual'\)/);
   // todo lugar que zera o login zera também o saldo
   const zera = [...a.matchAll(/state\.data = null;[^\n]*/g)].map((m) => m[0]);
   assert.ok(zera.length >= 5);
   for (const linha of zera) assert.ok(/state\.saldo99 = null/.test(linha) || /state\.data = null; state\.idxFor = null; state\.loadError = null/.test(linha), 'sem zerar o saldo: ' + linha);
-  assert.match(a, /App\.version = '1\.6\.1';/);
+  assert.match(a, /App\.version = '1\.6\.2';/);
 });
 
 test('a leitura automática respeita os intervalos do banco (30 s manual, 1 h automática, 5 min entre conferências ao voltar)', () => {

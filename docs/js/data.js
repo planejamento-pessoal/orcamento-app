@@ -457,7 +457,7 @@
   var S99_SUAVES = ['em_andamento', 'limite_diario', 'intervalo'];   // recusas de propósito do banco: não são defeito
   var S99_TEXTO = {
     em_andamento: 'Já tem uma leitura em andamento. Espere um instante.',
-    limite_diario: 'Já foram feitas 12 leituras nas últimas 24 horas. Tente de novo mais tarde.',
+    limite_diario: 'Já foram feitas 30 leituras nas últimas 24 horas. Tente de novo mais tarde.',
     sem_login: 'Sua sessão expirou. Entre de novo.',
     sem_permissao: 'Só o admin pode ler o saldo da 99Pay.',
     origem_invalida: 'O app e a função de leitura não combinam (versões diferentes). Atualize o app e tente de novo.',

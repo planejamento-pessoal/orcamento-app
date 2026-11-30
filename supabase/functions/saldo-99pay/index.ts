@@ -22,7 +22,7 @@
 // Ordem das coisas (a Pluggy só é chamada depois que o BANCO autoriza)
 //   1. confere o pedido (método, origem, login, corpo);
 //   2. pay99_start_read: o banco confere se é admin e aplica os limites (1 por hora ao abrir,
-//      30 s entre leituras manuais, 12 por dia, uma por vez). Se não permitir, para aqui;
+//      30 s entre leituras manuais, 30 por dia, uma por vez). Se não permitir, para aqui;
 //   3. Pluggy: POST /auth, GET /items/{id}, GET /accounts?itemId=...;
 //   4. pay99_finish_read: grava o saldo (ou o código do erro). Sempre tenta fechar a leitura.
 //

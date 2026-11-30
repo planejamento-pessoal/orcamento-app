@@ -159,7 +159,7 @@ O dado vem do MeuPluggy, que se atualiza sozinho cerca de uma vez por dia; por i
 | "…mais de uma conta" | Segredo `PLUGGY_ACCOUNT_ID` (me avise) |
 | "O MeuPluggy não conseguiu entrar na 99Pay" / "…está esperando uma ação sua" / "A última atualização do MeuPluggy deu erro" | Toque em **Abrir MeuPluggy** e resolva lá |
 | "Desatualizado: dado de …" | O MeuPluggy não atualizou há mais de 30 horas. Veja o item 5 |
-| "Já foram feitas 12 leituras nas últimas 24 horas" / "Leitura feita há pouco" | Espere; é o limite de propósito (item 7) |
+| "Já foram feitas 30 leituras nas últimas 24 horas" / "Leitura feita há pouco" | Espere; é o limite de propósito (item 7) |
 | "A Pluggy pediu para esperar" / "está fora do ar" | Tente mais tarde |
 | "Deu erro dentro da função" | Tente de novo; se repetir, Supabase → Edge Functions → `saldo-99pay` → **Logs** (os logs não têm saldo nem chave) |
 
@@ -167,7 +167,7 @@ Qualquer outro código que apareça: me mande só o texto.
 
 ## 7. Limites e o que é guardado
 
-- Uma leitura por vez. **Ao abrir o app**: no máximo 1 por hora. **Ler agora**: no mínimo 30 segundos entre uma e outra. No máximo **12 leituras a cada 24 horas**. Esses limites valem **no banco**, não só na tela.
+- Uma leitura por vez. **Ao abrir o app**: no máximo 1 por hora. **Ler agora**: no mínimo 30 segundos entre uma e outra. No máximo **30 leituras a cada 24 horas** (eram 12 até a versão 1.6.1; quem já tinha rodado o `02_saldo99.sql` antigo roda de novo, é seguro repetir). Esses limites valem **no banco**, não só na tela.
 - A função faz exatamente **3 chamadas de leitura** à Pluggy (login da aplicação, dados da conexão, lista de contas). Qualquer outra chamada é recusada antes de sair (movimentos, atualização, pagamento, nada disso existe no código).
 - O banco guarda por leitura: saldo em centavos, hora do dado, situação da conexão e um código de erro curto. **Não guarda** movimentações, descrições, nome, CPF, número de conta, senha, token nem chave. Leituras com mais de 120 dias são apagadas sozinhas. Só o admin consegue ler a tabela.
 - As chaves da Pluggy ficam **só** nos segredos da função no Supabase; nunca no app, no GitHub nem no aparelho. O app não guarda nenhum valor da 99Pay no aparelho (só na tela).
