@@ -26,7 +26,8 @@
 --  LIMITES (para não martelar o MeuPluggy/Pluggy). Valem aqui no banco, não só no app:
 --   • uma leitura por vez (a anterior que não respondeu em 90 s é dada como perdida);
 --   • "ao abrir o app": no máximo 1 por hora; "Ler agora" (manual): no mínimo 30 s entre uma e outra;
---   • no máximo 12 leituras a cada 24 h;
+--   • no máximo 30 leituras a cada 24 h (eram 12 até a versão 1.6.1; a 1.6.2 passou a conferir sozinha,
+--     até 6 vezes por pedido, depois de "Abrir MeuPluggy", e 12 por dia ficava curto);
 --   • leituras com mais de 120 dias são apagadas sozinhas.
 --
 --  SE VOCÊ CRIAR FUNÇÕES NOVAS no schema "public": veja o aviso no fim do cabeçalho do 01_schema.sql.
@@ -113,7 +114,7 @@ begin
   end if;
 
   if (select count(*) from public.pay99_balance_reads
-       where requested_at > now() - interval '24 hours') >= 12 then
+       where requested_at > now() - interval '24 hours') >= 30 then
     return jsonb_build_object('permitido', false, 'motivo', 'limite_diario');
   end if;
 

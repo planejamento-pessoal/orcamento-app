@@ -206,16 +206,20 @@
     var hint = D.saldo99Hint(fail ? fail.itemStatus : sum.itemStatus);
     if (hint) body.appendChild(h('p', { 'class': 'ajuda', text: hint }));
 
+    // acompanhamento depois de "Abrir MeuPluggy" (a lógica é do app.js; aqui só se mostra): enquanto confere, o texto de
+    // progresso ocupa a linha de status e aparece o botão de parar
+    var seg = S.follow && S.follow.on ? S.follow : null;
     body.appendChild(h('div', { 'class': 's99-botoes' },
       h('button', { 'class': 'btn p', type: 'button', 'data-s99': 'ler', 'aria-disabled': lendo ? 'true' : null, on: { click: function () { App.saldo99Read('manual'); } } },
         d.icon('refresh', 'p'), lendo ? 'Lendo…' : 'Ler agora'),
-      h('a', { 'class': 'btn p', href: MEUPLUGGY, target: '_blank', rel: 'noopener noreferrer', 'data-s99': 'abrir' },
-        'Abrir MeuPluggy', h('span', { 'class': 'sr', text: ' (abre no navegador)' }))));
-    body.appendChild(h('p', { 'class': 'ajuda', text: liveNote() + ' Se não bater com o app da 99Pay, toque em Abrir MeuPluggy, use Atualizar lá, espere uns minutos e volte aqui em Ler agora.' }));
+      h('a', { 'class': 'btn p', href: MEUPLUGGY, target: '_blank', rel: 'noopener noreferrer', 'data-s99': 'abrir', on: { click: function () { App.saldo99Follow(); } } },
+        'Abrir MeuPluggy', h('span', { 'class': 'sr', text: ' (abre no navegador)' })),
+      seg ? h('button', { 'class': 'btn p', type: 'button', 'data-s99': 'parar', on: { click: function () { App.saldo99FollowStop(); } } }, 'Parar de conferir') : null));
+    body.appendChild(h('p', { 'class': 'ajuda', text: liveNote() + ' Se não bater com o app da 99Pay, toque em Abrir MeuPluggy e use Atualizar lá. Quando você voltar para cá, o app confere sozinho, de 30 em 30 segundos, e mostra o saldo novo assim que o MeuPluggy terminar. Se passar de uns 3 minutos, toque em Ler agora mais tarde.' }));
 
     // linha de status: é sempre o MESMO elemento (região de aviso), para o leitor de tela anunciar cada mudança
-    st.textContent = lendo ? 'Lendo o saldo…' : (S.msg ? S.msg.text : '');
-    st.className = 'ajuda s99-status' + (!lendo && S.msg && S.msg.erro ? ' erro' : '');
+    st.textContent = seg ? seg.text : (lendo ? 'Lendo o saldo…' : (S.msg ? S.msg.text : ''));
+    st.className = 'ajuda s99-status' + (!seg && !lendo && S.msg && S.msg.erro ? ' erro' : '');
   }
   function saldo99Card() {
     if (!saldo99Visible()) return null;
@@ -231,8 +235,9 @@
     if (!saldo99Visible()) { sec.parentNode.removeChild(sec); return; }
     var foco = sec.contains(document.activeElement) ? document.activeElement.getAttribute('data-s99') : null;
     saldo99Fill(sec);
-    if (foco === 'ler' || foco === 'abrir') {
-      var el = sec.querySelector('[data-s99="' + foco + '"]');
+    if (foco === 'ler' || foco === 'abrir' || foco === 'parar') {
+      // o botão "Parar de conferir" some quando o acompanhamento acaba: o foco vai para "Ler agora", não se perde
+      var el = sec.querySelector('[data-s99="' + foco + '"]') || (foco === 'parar' ? sec.querySelector('[data-s99="ler"]') : null);
       if (el) { try { el.focus({ preventScroll: true }); } catch (e) {} }
     }
   }
