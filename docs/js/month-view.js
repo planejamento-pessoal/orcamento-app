@@ -309,7 +309,7 @@
     d.clear(head); d.clear(body);
     var total = m.rows.reduce(function (a, r) { return a + (r.cents > 0 ? r.cents : 0); }, 0) + m.soltos.reduce(function (a, c) { return a + c.faturas.filter(function (b) { return b.month === App.state.month && b.total > 0; }).reduce(function (x, b) { return x + b.total; }, 0); }, 0);
     head.appendChild(h('h2', { text: 'Faturas dos cartões' }));
-    head.appendChild(h('span', { 'class': 'total', text: total > 0 ? F.money(total) : '—' }));
+    head.appendChild(h('span', { 'class': 'total', text: total > 0 ? F.nb(F.money(total)) : '—' }));
     var lendo = !!m.S.loading.faturas, sum = m.sum;
 
     if (sum.has) {

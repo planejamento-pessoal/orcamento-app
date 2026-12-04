@@ -82,6 +82,24 @@ test('as telas de Investimentos só mostram: sem camada de dados, sem gravar, se
   assert.match(inv, /App\.views\.cofrinho = \{ render: renderCofrinho \};/);
 });
 
+test('dinheiro com símbolo nas telas novas nunca quebra a linha entre o "R$" e o número (F.nb em todo texto que o mostra)', () => {
+  const ini = PROJ.indexOf('// ══ Investimentos');
+  assert.ok(ini > 0);
+  const inv = sem(PROJ.slice(ini));
+  // todo "text: F.moneyIn(...)" sem "bare" (ou seja, com símbolo) vem embrulhado em F.nb
+  for (const m of inv.matchAll(/text:\s*(F\.nb\()?F\.moneyIn\(([^\n]*)/g)) {
+    if (/bare:\s*true/.test(m[2].split('}))')[0])) continue;
+    assert.ok(m[1], 'valor com símbolo sem F.nb: ' + m[0].slice(0, 90));
+  }
+  assert.match(inv, /'class': 'inv-valor'[^\n]*text: F\.nb\(l\.valor\)/, 'o valor de cada linha passa pelo F.nb');
+  assert.match(inv, /'class': 'total', text: F\.nb\(totalTxt\)/, 'o total de cada lista passa pelo F.nb');
+  const mes = sem(MES);
+  assert.match(mes, /'class': 'total', text: total > 0 \? F\.nb\(F\.money\(total\)\) : '—'/, 'o total do cartão de faturas passa pelo F.nb');
+  assert.match(mes, /'class': 'fat-valor'/, 'o valor de cada fatura existe');
+  assert.match(CSS, /\.fat-valor\s*\{[^}]*white-space:\s*nowrap/, 'o valor de cada fatura não quebra');
+  assert.match(CSS, /\.inv-valor\s*\{[^}]*white-space:\s*nowrap/, 'o valor de cada linha de investimento não quebra');
+});
+
 test('o cartão de faturas: só mostra; lançar é toque da pessoa (applyEdit) ou o preenchimento do app (fillEntry, só em mês vazio)', () => {
   const m = sem(MES), ini = m.indexOf('function faturasModel()'), fim = m.indexOf('function render(main)');
   assert.ok(ini > 0 && fim > ini);

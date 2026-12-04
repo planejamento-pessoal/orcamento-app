@@ -175,9 +175,9 @@
       var meta = (l.meta || []).filter(Boolean);
       ul.appendChild(h('li', { 'class': 'inv-linha' },
         h('span', { 'class': 'inv-nome' }, h('span', { 'class': 'nome-txt', text: l.nome }), meta.length ? h('span', { 'class': 'meta' }, meta) : null),
-        h('span', { 'class': 'inv-valor' + (l.neg ? ' neg-txt' : ''), text: l.valor })));
+        h('span', { 'class': 'inv-valor' + (l.neg ? ' neg-txt' : ''), text: F.nb(l.valor) })));
     });
-    return h('section', { 'aria-label': titulo }, h('div', { 'class': 'secao' }, h('h2', { text: titulo }), totalTxt ? h('span', { 'class': 'total', text: totalTxt }) : null), ul);
+    return h('section', { 'aria-label': titulo }, h('div', { 'class': 'secao' }, h('h2', { text: titulo }), totalTxt ? h('span', { 'class': 'total', text: F.nb(totalTxt) }) : null), ul);
   }
   function sep(nodes) {   // "a · b · c"
     var out = [];
@@ -259,8 +259,8 @@
       por[p.moeda]['in'] += m['in']; por[p.moeda].out += m.out;
     });
     ordem.forEach(function (mo) {
-      box.appendChild(h('div', { 'class': 'ex-linha' }, h('span', { text: 'Colocado em ' + F.monthLong(cur) }), h('span', { 'class': 'v', text: F.moneyIn(por[mo]['in'], mo) })));
-      box.appendChild(h('div', { 'class': 'ex-linha' }, h('span', { text: 'Retirado' }), h('span', { 'class': 'v', text: F.moneyIn(por[mo].out, mo) })));
+      box.appendChild(h('div', { 'class': 'ex-linha' }, h('span', { text: 'Colocado em ' + F.monthLong(cur) }), h('span', { 'class': 'v', text: F.nb(F.moneyIn(por[mo]['in'], mo)) })));
+      box.appendChild(h('div', { 'class': 'ex-linha' }, h('span', { text: 'Retirado' }), h('span', { 'class': 'v', text: F.nb(F.moneyIn(por[mo].out, mo)) })));
     });
     if (!pl.movOk || comMov.length < pl.pacotes.filter(function (p) { return p.origem === 'investimento'; }).length) {
       box.appendChild(h('div', { 'class': 'aviso', style: 'margin:10px 0 0' }, h('b', { text: 'Pode estar incompleto. ' }), 'Os movimentos de algum pacote não vieram do MeuPluggy; o total acima soma só os que vieram.'));
