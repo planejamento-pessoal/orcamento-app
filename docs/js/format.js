@@ -42,6 +42,33 @@
     var sign = neg ? '-' : (opts.sign && a > 0 ? '+' : '');
     return sign + prefix + body;
   }
+  // Dinheiro em qualquer moeda (a Avenue guarda em dólar): "R$ 1.234,56", "US$ 1.234,56", "€ 1.234,56". Moeda sem símbolo
+  // conhecido aparece pelo código ("CHF 1.234,56"); texto que não é um código de moeda (3 letras maiúsculas) vira reais.
+  // cents = centavos da moeda (inteiro). Mesmas opções do money: sign (mostra "+"), bare (sem o símbolo).
+  var SIMBOLOS = { BRL: 'R$', USD: 'US$', EUR: '€', GBP: '£' };
+  function moneyIn(cents, moeda, opts) {
+    opts = opts || {};
+    if (cents == null || isNaN(cents)) return '—';
+    var code = typeof moeda === 'string' && /^[A-Z]{3}$/.test(moeda) ? moeda : 'BRL';
+    var neg = cents < 0, a = Math.abs(Math.round(cents));
+    var body = groupInt(Math.floor(a / 100)) + ',' + (a % 100 < 10 ? '0' : '') + (a % 100);
+    var sym = Object.prototype.hasOwnProperty.call(SIMBOLOS, code) ? SIMBOLOS[code] : code;
+    return (neg ? '-' : (opts.sign && a > 0 ? '+' : '')) + (opts.bare ? '' : sym + ' ') + body;
+  }
+  // Número comum (quantidade de cotas, por exemplo) no formato brasileiro, sem zeros sobrando: 12.5 -> "12,5"; 1234.5678 -> "1.234,5678".
+  function numText(x, maxDec) {
+    if (typeof x !== 'number' || !isFinite(x) || Math.abs(x) >= 1e15) return '—';
+    var parts = Math.abs(x).toFixed(maxDec == null ? 6 : Math.max(0, Math.min(8, maxDec))).split('.');
+    var frac = (parts[1] || '').replace(/0+$/, '');
+    var out = groupInt(parts[0]) + (frac ? ',' + frac : '');
+    return (x < 0 && /[1-9]/.test(out) ? '-' : '') + out;
+  }
+  // Em frases, o símbolo da moeda fica colado no número (espaço que não quebra): "…em dez: R$ 50,00" nunca termina a linha em "R$".
+  // Só mexe no espaço entre o símbolo (R$, US$, €, £ ou um código de 3 letras) e um número; o resto do texto fica como está.
+  function nb(text) { return String(text == null ? '' : text).replace(/([$€£]|\b[A-Z]{3}) (?=\d)/g, '$1\u00a0'); }
+  // Dia no formato "AAAA-MM-DD" (como a função de leitura manda) -> "10/12" e "10/12/2026"; texto fora do formato vira ''.
+  function dayShort(ymd) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(ymd == null ? '' : ymd)); return m ? m[3] + '/' + m[2] : ''; }
+  function dayFull(ymd) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(ymd == null ? '' : ymd)); return m ? m[3] + '/' + m[2] + '/' + m[1] : ''; }
   // Para eixos: 0, 500, 1 mil, 2,5 mil, 12 mil, 1,2 mi
   function compact(cents) {
     var v = Math.abs(cents) / 100, s = cents < 0 ? '-' : '';
@@ -301,7 +328,7 @@
 
   return {
     monthName: monthName, monthAbbr: monthAbbr, monthShort: monthShort, monthLong: monthLong, monthTick: monthTick,
-    currentMonth: currentMonth, money: money, plain: plain, compact: compact, parseMoney: parseMoney,
+    currentMonth: currentMonth, money: money, moneyIn: moneyIn, nb: nb, numText: numText, dayShort: dayShort, dayFull: dayFull, plain: plain, compact: compact, parseMoney: parseMoney,
     normalizeCode: normalizeCode, prettyCode: prettyCode, passwordProblem: passwordProblem, dueText: dueText, whenShort: whenShort, dateShort: dateShort,
     toMs: toMs, agoText: agoText, waitText: waitText,
     stampOf: stampOf, reportTitle: reportTitle, reportFile: reportFile, reportText: reportText, reportCsv: reportCsv, reportLineMeta: lineMeta,

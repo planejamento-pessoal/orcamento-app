@@ -72,7 +72,9 @@
     trash: [['path', { d: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3' }]],
     eye: [['path', { d: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z' }], ['circle', { cx: 12, cy: 12, r: 3 }]],
     lock: [['rect', { x: 5, y: 11, width: 14, height: 10, rx: 2 }], ['path', { d: 'M8 11V8a4 4 0 0 1 8 0v3' }]],
-    bag: [['path', { d: 'M5 8h14l-1.2 12H6.2z' }], ['path', { d: 'M9 8V6.5a3 3 0 0 1 6 0V8' }]]
+    bag: [['path', { d: 'M5 8h14l-1.2 12H6.2z' }], ['path', { d: 'M9 8V6.5a3 3 0 0 1 6 0V8' }]],
+    globe: [['circle', { cx: 12, cy: 12, r: 9 }], ['path', { d: 'M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18' }]],
+    piggy: [['ellipse', { cx: 11.5, cy: 13, rx: 7.5, ry: 5.5 }], ['path', { d: 'M19 11.5l2.5.5v3l-2.5.5M8 8.2L7.5 5.5l3 1.6M7.5 18v2.5M14.5 18v2.5M10.5 9.2h3M16.5 11.5h.01' }]]
   };
   function icon(name, cls) {
     var svg = s('svg', { 'class': 'icone' + (cls ? ' ' + cls : ''), viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' });

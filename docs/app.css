@@ -481,6 +481,75 @@ html.trava-escondida #app, html.trava-escondida .sheet, html.trava-escondida .sc
 .s99-status:not(:empty) { padding-bottom: 8px; }
 .s99-status.erro { font-weight: 600; color: var(--vermelho); }
 
+/* ── fichário: as abas na lateral do caderno (só o admin) ───────────────── */
+/* Ficha 1 = o orçamento de sempre, ficha 2 = Investimentos. As abas ficam coladas na borda direita, com o texto na vertical, como
+   as divisórias de um fichário antigo; a ficha aberta fica azul e um pouco mais larga. Sem a classe com-ficha (quem não é admin)
+   nada muda: o conteúdo ocupa a largura toda, como sempre. */
+.corpo.com-ficha { display: flex; align-items: flex-start; max-width: calc(640px + 34px); margin: 0 auto; }
+.corpo.com-ficha > .main { flex: 1 1 0; min-width: 0; max-width: none; margin: 0; }
+.fichario {
+  position: sticky; top: calc(73px + var(--safe-t)); z-index: 4;   /* logo abaixo do topo, e acompanha a rolagem */
+  flex: none; width: 34px; margin-top: 12px;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
+}
+.ficha {
+  writing-mode: vertical-rl;
+  width: 30px; min-height: 44px; margin: 0; padding: 14px 0;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--folha-2); color: var(--tinta-2);
+  border: 1px solid var(--regua-forte); border-right: 0; border-radius: 10px 0 0 10px;
+  font-size: 15px; font-weight: 500; letter-spacing: .03em; line-height: 1; white-space: nowrap;
+  touch-action: manipulation;
+}
+.ficha[aria-current="page"] { width: 34px; background: var(--azul); border-color: var(--azul); color: var(--sobre-azul); font-weight: 700; }
+.ficha:active { filter: brightness(.94); }
+@media (hover: hover) { .ficha:not([aria-current="page"]):hover { background: var(--regua); } }
+@media (max-height: 480px) { .fichario { gap: 4px; } .ficha { padding: 10px 0; font-size: 14px; } }
+
+/* ── Investimentos (Internacional e Cofrinho 99Pay): só leitura, só admin ─ */
+.inv-corpo { padding: 8px 16px 4px; }
+.inv-corpo .estado { margin: 2px 0 0; }
+.inv-corpo .aviso { margin: 10px 0 0; }
+.inv-corpo .ajuda { margin-top: 6px; }
+.inv-botoes { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 2px; padding: 0 16px; }
+.inv-status { margin: 0; padding: 0 16px; }
+.inv-status:not(:empty) { padding-bottom: 8px; }
+.inv-status.erro { font-weight: 600; color: var(--vermelho); }
+.inv-rodape { margin: 0; padding: 10px 16px 0; }
+.inv-linha { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; align-items: center; min-height: 58px; padding: 9px 16px; border-bottom: 1px solid var(--regua); }
+.inv-nome { display: block; min-width: 0; font-size: 18px; font-weight: 500; line-height: 1.2; overflow-wrap: anywhere; }
+.inv-nome .meta { display: block; margin-top: 2px; font-size: 14px; font-weight: 400; color: var(--tinta-3); }
+.inv-valor { font-size: 19px; font-weight: 500; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* ── faturas dos cartões (aba Mês, só admin) ───────────────────────────── */
+.fat-corpo { padding: 8px 16px 4px; }
+.fat-corpo .estado { margin: 2px 0 0; }
+.fat-corpo .aviso { margin: 10px 0 0; }
+.fat-corpo .ajuda { margin-top: 6px; }
+.fat-corpo .livro { margin: 8px -16px 0; }
+.fat-corpo .inv-botoes { margin: 12px 0 2px; padding: 0; }
+.fat-status { margin: 0; padding: 0 16px; }
+.fat-status:not(:empty) { padding-bottom: 8px; }
+.fat-status.erro { font-weight: 600; color: var(--vermelho); }
+.fat-linha { padding: 10px 16px; border-bottom: 1px solid var(--regua); }
+.fat-topo { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.fat-topo .nome-txt { min-width: 0; font-size: 18px; font-weight: 500; line-height: 1.2; overflow-wrap: anywhere; }
+.fat-valor { font-size: 19px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.fat-linha .meta { margin-top: 2px; font-size: 14px; color: var(--tinta-3); }
+.fat-acao { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 8px; }
+.fat-acao .btn { flex: none; }
+.fat-nota { flex: 1 1 150px; min-width: 0; font-size: 15px; color: var(--tinta-2); }
+.fat-nota .icone { vertical-align: -3px; margin-right: 6px; }
+.fat-solto { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--regua); }
+.fat-solto .btn { flex: none; }
+.fat-sub { padding-left: 0; padding-right: 0; }   /* dentro da folha de ajustes o texto já tem a margem da folha */
+.fat-cartao { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--regua); }
+.fat-cartao-txt { flex: 1 1 auto; min-width: 0; }
+.fat-cartao-txt b { font-weight: 600; }
+.fat-cartao .btn { flex: none; }
+.btn.fat-opcao { justify-content: flex-start; height: auto; padding: 10px 16px; margin: 0 0 8px; text-align: left; }
+.btn.fat-opcao[aria-pressed="true"] { border: 2px solid var(--azul); background: var(--azul-fundo); font-weight: 700; }
+
 /* ── relatórios (aba Conta → painel com o relatório pronto) ──────────────── */
 .relatorio .rel-resumo { padding: 0 0 4px; }
 .relatorio .ex-saldo .v { font-size: 32px; }

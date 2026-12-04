@@ -6,15 +6,19 @@
 (function (App) {
   'use strict';
   var d = App.dom, F = App.fmt, E = window.Engine, D = App.data, h = d.h;
-  App.version = '1.6.2';
+  App.version = '1.7.0';
   App.views = App.views || {};
 
   var state = App.state = {
     user: null, profile: null, role: null, data: null, idxFor: null, idxCache: null,
     tab: 'mes', month: F.currentMonth(), projCount: 12, projStart: null,
+    lastTab: { orc: 'mes', inv: 'internacional' },   // a última aba de cada ficha do fichário: ao trocar de ficha, volta onde estava
     offline: false, lastLoad: 0, savedAt: 0, loading: false,
-    saldo99: null   // leituras do saldo da 99Pay (só admin, só na memória; veja "saldo na 99Pay" abaixo)
+    saldo99: null,  // leituras do saldo da 99Pay (só admin, só na memória; veja "saldo na 99Pay" abaixo)
+    pluggy: null    // leituras do Pluggy: faturas dos cartões, Avenue e cofrinho da 99Pay (só admin, só na memória; veja "Pluggy" abaixo)
   };
+  // O app é um fichário: cada ficha (aba na lateral) é uma seção do caderno, com o seu próprio menu embaixo.
+  // Ficha 1 = o orçamento de sempre; ficha 2 = Investimentos (só o admin, porque as leituras do Pluggy só ele enxerga).
   var TABS = [
     { id: 'mes', label: 'Mês', icon: 'calendar' },
     { id: 'proj', label: 'Projeção', icon: 'chart' },
@@ -23,6 +27,13 @@
     { id: 'itens', label: 'Itens', icon: 'list' },
     { id: 'conta', label: 'Conta', icon: 'user' }
   ];
+  var INV_TABS = [
+    { id: 'internacional', label: 'Internacional', icon: 'globe', area: 'internacional' },
+    { id: 'cofrinho', label: 'Cofrinho 99Pay', icon: 'piggy', area: 'cofrinho' }
+  ];
+  var FICHAS = [{ id: 'orc', label: 'Orçamento', titulo: 'Orçamento' }, { id: 'inv', label: 'Investimentos', titulo: 'Investimentos' }];
+  function fichaOf(tab) { return INV_TABS.some(function (t) { return t.id === tab; }) ? 'inv' : 'orc'; }
+  App.fichaOf = fichaOf;
   var ROLE_TXT = { admin: 'Admin', editor: 'Editor', leitor: 'Só leitura', bloqueado: 'Bloqueado' };
   App.ROLE_TXT = ROLE_TXT;
 
@@ -51,17 +62,29 @@
   function buildShell() {
     var root = App.root();
     d.clear(root);
-    var refresh = h('button', { 'class': 'icon-btn', type: 'button', 'aria-label': 'Atualizar dados', id: 'btn-refresh', on: { click: function () { App.reload(false); } } }, d.icon('refresh'));
+    var refresh = h('button', { 'class': 'icon-btn', type: 'button', 'aria-label': 'Atualizar dados', id: 'btn-refresh', on: { click: refreshTop } }, d.icon('refresh'));
     var topo = h('header', { 'class': 'topo' },
-      h('h1', { text: 'Orçamento' }),
+      h('h1', { id: 'titulo', text: 'Orçamento' }),
       h('div', { 'class': 'acoes' }, h('span', { 'class': 'papel', id: 'papel', text: ROLE_TXT[state.role] || '' }), h('span', { id: 'fab-host' }), refresh));
     var banner = h('div', { 'class': 'faixa-offline', id: 'faixa', role: 'status', hidden: true });
     var main = h('main', { 'class': 'main', id: 'main' });
-    var tabs = h('nav', { 'class': 'tabs', 'aria-label': 'Seções do app' });
-    TABS.forEach(function (t) {
-      tabs.appendChild(h('button', { 'class': 'tab', type: 'button', 'data-tab': t.id, on: { click: function () { App.go(t.id); } } }, d.icon(t.icon), h('span', { text: t.label })));
+    var corpo = h('div', { 'class': 'corpo', id: 'corpo' }, main);   // o conteúdo e, só para o admin, as abas do fichário na lateral
+    var tabs = h('nav', { 'class': 'tabs', id: 'abas', 'aria-label': 'Seções do app' });
+    root.appendChild(h('div', { 'class': 'app' }, topo, banner, corpo, tabs));
+    drawTabs();
+    drawFichas();
+    updateTopo();
+  }
+  // O menu de baixo é o da ficha em que a pessoa está.
+  function drawTabs() {
+    var nav = document.getElementById('abas');
+    if (!nav) return;
+    d.clear(nav);
+    var inv = fichaOf(state.tab) === 'inv';
+    (inv ? INV_TABS : TABS).forEach(function (t) {
+      nav.appendChild(h('button', { 'class': 'tab', type: 'button', 'data-tab': t.id, on: { click: function () { App.go(t.id); } } }, d.icon(t.icon), h('span', { text: t.label })));
     });
-    root.appendChild(h('div', { 'class': 'app' }, topo, banner, main, tabs));
+    nav.setAttribute('aria-label', inv ? 'Seções de Investimentos' : 'Seções do app');
     updateTabs();
   }
   function updateTabs() {
@@ -70,6 +93,40 @@
       if (btns[i].getAttribute('data-tab') === state.tab) btns[i].setAttribute('aria-current', 'page');
       else btns[i].removeAttribute('aria-current');
     }
+  }
+  // As abas do fichário, coladas na borda direita da página, como as divisórias de um caderno de argolas. Só o admin as vê: sem
+  // elas o app é exatamente o de antes. (As leituras do Pluggy só o admin consegue ler, então não haveria o que mostrar aos outros.)
+  function drawFichas() {
+    var corpo = document.getElementById('corpo');
+    if (!corpo) return;
+    var old = document.getElementById('fichario');
+    if (old) old.parentNode.removeChild(old);
+    var show = App.isAdmin();
+    corpo.classList.toggle('com-ficha', show);
+    if (!show) return;
+    var cur = fichaOf(state.tab);
+    var nav = h('nav', { 'class': 'fichario', id: 'fichario', 'aria-label': 'Fichário: partes do caderno' });
+    FICHAS.forEach(function (f) {
+      nav.appendChild(h('button', {
+        'class': 'ficha ficha-' + f.id, type: 'button', 'data-ficha': f.id, 'aria-current': f.id === cur ? 'page' : null,
+        on: { click: function () { App.goFicha(f.id); } }
+      }, h('span', { text: f.label })));
+    });
+    corpo.appendChild(nav);
+  }
+  // Título do topo e o que o botão de atualizar faz: em Investimentos ele pede uma leitura nova (só desta tela).
+  function updateTopo() {
+    var inv = fichaOf(state.tab) === 'inv', t = document.getElementById('titulo'), b = document.getElementById('btn-refresh');
+    if (t) t.textContent = inv ? 'Investimentos' : 'Orçamento';
+    if (b) b.setAttribute('aria-label', inv ? 'Ler agora (atualizar esta tela)' : 'Atualizar dados');
+  }
+  function refreshTop() {
+    if (fichaOf(state.tab) === 'inv') {
+      var t = INV_TABS.filter(function (x) { return x.id === state.tab; })[0];
+      if (t) App.pluggyRead(t.area, 'manual');
+      return;
+    }
+    App.reload(false);
   }
   function updateBanner() {
     var f = document.getElementById('faixa');
@@ -89,10 +146,19 @@
   // ── navegação e desenho ────────────────────────────────────────────────
   App.go = function (tab, opts) {
     opts = opts || {};
+    if (!App.views[tab] || (fichaOf(tab) === 'inv' && !App.isAdmin())) tab = 'mes';   // Investimentos é só do admin
+    var antes = fichaOf(state.tab);
     if (opts.month) state.month = E.normMonth(opts.month);
     state.tab = tab;
-    updateTabs();
+    state.lastTab[fichaOf(tab)] = tab;
+    if (fichaOf(tab) !== antes) { drawTabs(); drawFichas(); updateTopo(); } else updateTabs();
+    if (fichaOf(tab) === 'inv') pluggyOnOpen();   // ao abrir Investimentos, confere o que há de novo no banco (antes de desenhar: já sai "Carregando…")
     App.render(false);
+  };
+  // Troca de ficha (aba na lateral): volta para a última aba que a pessoa tinha aberto nela.
+  App.goFicha = function (ficha) {
+    if (ficha === fichaOf(state.tab)) return;
+    App.go(state.lastTab[ficha] || (ficha === 'inv' ? 'internacional' : 'mes'));
   };
   App.render = function (keepScroll) {
     var main = document.getElementById('main');
@@ -298,8 +364,174 @@
     if (f) followEnd(S, f, 'Parei de conferir. Toque em Ler agora quando quiser.');
   };
 
-  // Apaga deste aparelho a cópia do orçamento e do perfil (sair, ser bloqueado, sessão que caiu).
-  function wipeLocal(uid) { if (uid) { D.clearCache(uid); D.store.del(profileKey(uid)); } }
+  // Apaga deste aparelho a cópia do orçamento, do perfil e as escolhas das faturas (sair, ser bloqueado, sessão que caiu).
+  function wipeLocal(uid) { if (uid) { D.clearCache(uid); D.store.del(profileKey(uid)); D.store.del(D.faturaPrefsKey(uid)); } }
+
+  // ── Pluggy: faturas dos cartões, Avenue e cofrinho da 99Pay (só admin) ─────────────────────────────
+  // Estado só na memória (a única coisa guardada no aparelho são as escolhas das faturas, sem valor nenhum: D.faturaPrefs).
+  // O app NUNCA fala com a Pluggy: quem lê é a função leitura-pluggy do Supabase, só leitura. Ela grava o resultado em tabelas
+  // que só o admin consegue ler; o app as lê, pede uma leitura nova quando o banco já aceita (a cada 6 h, em silêncio) e, se a
+  // pessoa deixou ligado, lança a fatura FECHADA no mês de pagamento quando esse mês ainda está vazio. Nunca troca um valor que
+  // já existe: isso só acontece num toque da pessoa (botões do cartão "Faturas dos cartões", na aba Mês).
+  var PLG_AREAS = ['faturas', 'cofrinho', 'internacional'];
+  var PLG_ABRIR_MS = 5 * 60 * 1000;     // ao voltar para o app, não repete a conferência das tabelas antes disso
+  var PLG_ESPERA_MS = 30 * 1000;        // o banco só aceita outra leitura MANUAL da mesma área 30 s depois da anterior
+  function plg() {
+    return state.pluggy || (state.pluggy = {
+      installed: null, snaps: {}, rows: [], loading: {}, until: {}, msg: {}, err: {}, hard: {},
+      openedAt: 0, opening: false, autoRunning: false, prefs: null, tried: {}, fillBusy: false
+    });
+  }
+  function todayYmd() { var n = new Date(); return F.currentMonth(n) + '-' + (n.getDate() < 10 ? '0' : '') + n.getDate(); }
+  App.pluggyState = function () { return state.pluggy; };
+  // Textos prontos (sem valor nenhum) para as telas de Investimentos, que não falam com a camada de dados.
+  App.pluggyText = function (code, waitS, area) { return D.pluggyText(code, waitS, area); };
+  App.pluggyHint = function (itemStatus) { return D.pluggyHint(itemStatus); };
+  App.pluggyInfo = function (area) {
+    var P = state.pluggy;
+    return D.pluggySummary(area, P && P.snaps[area] ? P.snaps[area] : null, P ? P.rows : [], Date.now());
+  };
+  App.pluggyPrefs = function () {
+    var P = plg();
+    if (!P.prefs) P.prefs = D.faturaPrefs(state.user ? state.user.id : null);
+    return P.prefs;
+  };
+  // patch: { auto?: boolean, links?: { chave do cartão: id do item } }. Guarda neste aparelho e confere de novo o que dá para lançar.
+  App.pluggySetPrefs = function (patch) {
+    var P = plg(), cur = App.pluggyPrefs();
+    P.prefs = { auto: patch && patch.auto != null ? !!patch.auto : cur.auto, links: patch && patch.links ? patch.links : cur.links };
+    D.saveFaturaPrefs(state.user && state.user.id, P.prefs);
+    P.tried = {};
+    plgDraw();
+    plgAutoFill();
+  };
+  // O que fazer com as faturas guardadas: cada cartão ligado a um item, o valor de cada mês de pagamento e a ação. null = nada a mostrar.
+  App.faturasPlan = function () {
+    var P = state.pluggy;
+    if (!P || P.installed !== true || !state.data || !App.isAdmin()) return null;
+    var sum = App.pluggyInfo('faturas');
+    if (!sum.has || !sum.payload) return null;
+    return D.planFaturas({ snap: sum.payload, data: state.data, idx: App.index(), links: App.pluggyPrefs().links, month: F.currentMonth(), today: todayYmd() });
+  };
+  // Redesenha o que mostra o Pluggy: a aba de Investimentos inteira (o foco volta para o botão em que a pessoa tocou), ou só o
+  // cartão de faturas na aba Mês.
+  function plgDraw() {
+    if (fichaOf(state.tab) === 'inv') {
+      var a = document.activeElement, foco = a && a.getAttribute ? a.getAttribute('data-foco') : null;
+      App.render(true);
+      if (foco) {
+        var el = document.querySelector('#main [data-foco="' + foco + '"]');
+        if (el) { try { el.focus({ preventScroll: true }); } catch (e) {} }
+      }
+    } else if (state.tab === 'mes' && App.views.mes && App.views.mes.faturasRefresh) App.views.mes.faturasRefresh();
+  }
+  // "Tentar de novo" quando a conferência das tabelas não conseguiu abrir o banco.
+  App.pluggyReload = function () { var P = state.pluggy; if (P) P.openedAt = 0; pluggyOnOpen(); plgDraw(); };
+  // Lê as duas tabelas (resultados guardados e diário). false = sem rede ou a pessoa saiu enquanto lia.
+  function plgLoad() {
+    var P = plg(), uid = state.user && state.user.id;
+    return D.loadPluggy().then(function (r) {
+      if (!state.user || state.user.id !== uid || state.pluggy !== P || !r.ok) return false;
+      P.installed = r.installed; P.snaps = r.snaps; P.rows = r.rows;
+      return true;
+    });
+  }
+  // Ao abrir o app, ao abrir Investimentos e depois de cada carga dos dados: mostra o que está guardado e, se o banco já aceita
+  // (6 h desde a última tentativa de cada área), pede leitura nova, uma área de cada vez e em silêncio (só aparece se der defeito).
+  function pluggyOnOpen() {
+    if (!state.user || !App.isAdmin() || state.offline || !state.data) return;
+    var P = plg(), now = Date.now();
+    if (P.opening || (P.openedAt && now - P.openedAt < PLG_ABRIR_MS)) return;
+    P.openedAt = now; P.opening = true;
+    plgLoad().then(function (ok) {
+      P.opening = false;
+      if (state.pluggy !== P) return;
+      if (!ok) { P.openedAt = 0; plgDraw(); return; }   // sem rede ou sem resposta: a próxima chance tenta de novo
+      plgDraw();
+      if (!P.installed) return;
+      plgAutoFill();                         // faturas fechadas que já estavam guardadas
+      plgAutoReads();
+    });
+  }
+  function plgAutoReads() {
+    var P = state.pluggy, uid = state.user && state.user.id;
+    if (!P || P.installed !== true || P.autoRunning) return;
+    var fila = PLG_AREAS.filter(function (a) { return !P.hard[a] && !P.loading[a] && D.pluggyAutoDue(App.pluggyInfo(a), Date.now()); });
+    if (!fila.length) return;
+    P.autoRunning = true;
+    (function proxima() {
+      var area = fila.shift();
+      if (!area || state.pluggy !== P || !state.user || state.user.id !== uid || !App.isAdmin() || state.offline) { if (state.pluggy === P) P.autoRunning = false; return; }
+      App.pluggyRead(area, 'ao_abrir').then(proxima, proxima);
+    })();
+  }
+  // Pede uma leitura nova de UMA área. 'manual' = botão (mostra o resultado); 'ao_abrir' = automática (quieta: só aparece se der defeito).
+  App.pluggyRead = function (area, origem) {
+    var P = state.pluggy, uid = state.user && state.user.id, manual = origem === 'manual';
+    if (!uid || !P || !App.isAdmin() || P.installed !== true || P.loading[area]) return Promise.resolve(false);
+    if (manual && state.offline) { P.msg[area] = { text: 'Sem conexão com a internet. Tente de novo quando voltar.', erro: false }; plgDraw(); return Promise.resolve(false); }
+    if (manual && (P.until[area] || 0) > Date.now()) {   // ainda dentro do intervalo: nem pergunta ao servidor
+      P.msg[area] = { text: D.pluggyText('intervalo', Math.ceil((P.until[area] - Date.now()) / 1000), area), erro: false };
+      plgDraw();
+      return Promise.resolve(false);
+    }
+    P.loading[area] = true; P.msg[area] = null; P.until[area] = Date.now() + PLG_ESPERA_MS;
+    plgDraw();
+    return D.readPluggy(area, origem).then(function (r) {
+      if (!state.user || state.user.id !== uid || state.pluggy !== P) return false;   // a pessoa saiu (ou perdeu o acesso) enquanto lia
+      P.loading[area] = false;
+      if (r.ok) {
+        P.err[area] = null; P.hard[area] = false;
+        P.msg[area] = manual ? { text: 'Leitura feita.', erro: false } : null;
+      } else if (r.soft) {
+        if (r.code === 'intervalo' && r.wait) P.until[area] = Date.now() + r.wait * 1000;
+        P.msg[area] = manual ? { text: r.error, erro: false } : null;
+      } else if (r.code === 'sem_login') {
+        P.msg[area] = null;                       // a sessão caiu: o app já cuida disso sozinho
+      } else {
+        P.err[area] = { text: r.error, itemStatus: r.itemStatus, code: r.code };
+        P.hard[area] = true;                      // defeito que não passa sozinho: não insiste sozinho nesta sessão
+        P.msg[area] = manual ? { text: 'Não consegui ler agora.', erro: true } : null;
+      }
+      plgDraw();
+      return plgLoad().then(function (ok) {
+        if (state.pluggy !== P) return false;
+        if (ok) { plgDraw(); plgAutoFill(); }
+        return !!r.ok;
+      });
+    });
+  };
+  // Lança sozinho as faturas FECHADAS cujo mês de pagamento ainda está vazio (D.planFaturas decide quais; D.fillEntry nunca
+  // sobrescreve). Cada linha é tentada uma vez por sessão. Só com a escolha "Lançar sozinho" ligada (padrão) neste aparelho.
+  function plgAutoFill() {
+    var P = state.pluggy, uid = state.user && state.user.id;
+    if (!P || P.installed !== true || P.fillBusy || !uid || !App.isAdmin() || state.offline || !state.data || !App.pluggyPrefs().auto) return Promise.resolve(0);
+    var plan = App.faturasPlan();
+    if (!plan) return Promise.resolve(0);
+    var fila = plan.fill.filter(function (r) { return !P.tried[r.itemId + '|' + r.month + '|' + r.cents]; });
+    if (!fila.length) return Promise.resolve(0);
+    P.fillBusy = true;
+    var feitas = [], falhou = false;
+    return fila.reduce(function (p, r) {
+      return p.then(function () {
+        if (falhou || state.pluggy !== P) return null;
+        P.tried[r.itemId + '|' + r.month + '|' + r.cents] = true;
+        return D.fillEntry(r.itemId, r.month, r.cents).then(function (res) {
+          if (res.ok) { if (res.written) feitas.push(r); } else falhou = true;
+        });
+      });
+    }, Promise.resolve()).then(function () {
+      if (state.pluggy !== P || !state.user || state.user.id !== uid) return 0;
+      P.fillBusy = false;
+      if (feitas.length) {
+        d.toast(feitas.length === 1
+          ? 'Fatura lançada: ' + feitas[0].itemName + ', ' + F.monthShort(feitas[0].month) + ', ' + F.money(feitas[0].cents) + '.'
+          : feitas.length + ' faturas lançadas nos meses de pagamento.');
+        App.reload(true);
+      } else if (falhou) d.toast('Não consegui lançar a fatura sozinho. Use o botão no cartão "Faturas dos cartões".', 'erro');
+      return feitas.length;
+    });
+  }
 
   // Atualiza os dados. Junto, confere o acesso da pessoa: se o admin mudou o papel dela
   // (ou a bloqueou) com o app aberto, a tela acompanha e a cópia local some.
@@ -313,7 +545,7 @@
       if (!state.user || state.user.id !== uid) return false; // a pessoa saiu enquanto carregava
       setStale(false);
       if (pr.ok && (!pr.profile || pr.profile.role === 'bloqueado')) { // perdeu o acesso com o app aberto
-        state.data = null; state.idxFor = null; state.offline = false; state.saldo99 = null;
+        state.data = null; state.idxFor = null; state.offline = false; state.saldo99 = null; state.pluggy = null;
         d.closeAllSheets();
         afterProfile(pr.profile);
         return false;
@@ -324,6 +556,11 @@
         var tag = document.getElementById('papel');
         if (tag) tag.textContent = ROLE_TXT[state.role] || '';
         if (!App.isAdmin() && state.saldo99) { state.saldo99 = null; s99Draw(); }   // deixou de ser admin: o cartão some
+        if (!App.isAdmin()) {                                                       // e o Investimentos também (as leituras do Pluggy são só do admin)
+          state.pluggy = null;
+          if (fichaOf(state.tab) === 'inv') { state.tab = 'mes'; drawTabs(); updateTopo(); }
+        }
+        drawFichas();
       }
       if (!r.ok) {
         state.offline = !!state.data;
@@ -338,6 +575,8 @@
       updateBanner();
       App.render(true);
       saldo99OnOpen();
+      pluggyOnOpen();                             // Investimentos e faturas (só admin); o que já está na memória confere já com os dados novos
+      plgAutoFill();
       return true;
     });
   };
@@ -358,7 +597,7 @@
   // opts.offline: sem internet (ou sem resposta): abre direto a cópia local, sem esperar a rede.
   App.enter = function (session, opts) {
     state.user = session.user;
-    state.data = null; state.idxFor = null; state.loadError = null; state.offline = false; state.saldo99 = null;
+    state.data = null; state.idxFor = null; state.loadError = null; state.offline = false; state.saldo99 = null; state.pluggy = null;
     var root = App.root();
     d.clear(root);
     root.appendChild(h('div', { 'class': 'carregando', role: 'status', text: 'Entrando…' }));
@@ -387,19 +626,19 @@
   };
   function afterProfile(profile, redeemResult) {
     var root = App.root();
-    if (!profile) { wipeLocal(state.user.id); state.data = null; state.saldo99 = null; return App.authView.needInvite(root, redeemResult || null); }
+    if (!profile) { wipeLocal(state.user.id); state.data = null; state.saldo99 = null; state.pluggy = null; return App.authView.needInvite(root, redeemResult || null); }
     state.profile = profile; state.role = profile.role;
-    if (profile.role === 'bloqueado') { wipeLocal(state.user.id); state.data = null; state.saldo99 = null; return App.authView.blocked(root); }
+    if (profile.role === 'bloqueado') { wipeLocal(state.user.id); state.data = null; state.saldo99 = null; state.pluggy = null; return App.authView.blocked(root); }
     D.store.set(profileKey(state.user.id), profile);
     startApp(false);
   }
 
-  function resetView() { state.tab = 'mes'; state.month = F.currentMonth(); state.projStart = null; state.projCount = 12; }
+  function resetView() { state.tab = 'mes'; state.lastTab = { orc: 'mes', inv: 'internacional' }; state.month = F.currentMonth(); state.projStart = null; state.projCount = 12; }
   App.signOutNow = function () {
     var uid = state.user && state.user.id;
     return D.signOut().then(function () {
       wipeLocal(uid);
-      state.user = null; state.profile = null; state.role = null; state.data = null; state.saldo99 = null; resetView();
+      state.user = null; state.profile = null; state.role = null; state.data = null; state.saldo99 = null; state.pluggy = null; resetView();
       d.closeAllSheets();
       App.authView.login(App.root());
     });
@@ -433,7 +672,7 @@
       if (event === 'PASSWORD_RECOVERY') { recoveryShown = true; App.authView.newPassword(root); }
       else if (event === 'SIGNED_OUT' && state.user) { // sessão caiu (revogada, vencida ou saiu em outra aba)
         wipeLocal(state.user.id);
-        state.user = null; state.profile = null; state.role = null; state.data = null; state.saldo99 = null; resetView(); d.closeAllSheets(); App.authView.login(root);
+        state.user = null; state.profile = null; state.role = null; state.data = null; state.saldo99 = null; state.pluggy = null; resetView(); d.closeAllSheets(); App.authView.login(root);
       }
     });
     if (recovery || linkError) {

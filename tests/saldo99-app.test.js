@@ -385,14 +385,16 @@ test('o app não fala com a Pluggy: só o link "Abrir MeuPluggy" existe, e ele a
   assert.match(v, /var MEUPLUGGY = 'https:\/\/meu\.pluggy\.ai\/';/);
 });
 
-test('o app só chama a função de leitura (nada de pagar, transferir ou outras funções)', () => {
+test('o app só chama as funções de leitura (nada de pagar, transferir ou outras funções)', () => {
   const t = TRECHOS['data.js'];
-  assert.equal([...t.matchAll(/sb\.functions\.invoke\(/g)].length, 1, 'uma única chamada de função');
+  assert.equal([...t.matchAll(/sb\.functions\.invoke\(/g)].length, 1, 'uma única chamada de função neste trecho (a do saldo da 99Pay)');
   assert.match(t, /sb\.functions\.invoke\(S99\.FN, \{ body: \{ origem: origem \}, timeout: S99\.PEDIDO_MS \}\)/);
   assert.match(t, /FN: 'saldo-99pay'/);
   assert.ok(!/\.rpc\(|\.insert\(|\.update\(|\.upsert\(|\.delete\(/.test(t), 'o trecho do saldo só LÊ (select) e chama a função');
   const todos = fs.readdirSync(path.join(docs, 'js')).map((f) => read('docs', 'js', f)).join('\n');
-  assert.equal([...todos.matchAll(/functions\.invoke\(/g)].length, 1, 'nenhuma outra função é chamada pelo app');
+  // desde a 1.7.0 são DUAS, de propósito: saldo-99pay (saldo da conta) e leitura-pluggy (faturas, Avenue e cofrinho; veja
+  // tests/leitura-pluggy-app.test.js, que trava as duas chamadas pelo nome). Uma terceira precisa de teste novo.
+  assert.deepEqual([...todos.matchAll(/functions\.invoke\(\s*([A-Za-z0-9_.]+)/g)].map((m) => m[1]).sort(), ['PLG.FN', 'S99.FN'], 'nenhuma outra função é chamada pelo app');
   assert.ok(!/pay99_start_read|pay99_finish_read/.test(todos), 'o app não chama as funções internas do banco (quem chama é a função do Supabase)');
 });
 
@@ -427,7 +429,7 @@ test('app.js: a leitura automática só roda para o admin, com internet, e é qu
   const zera = [...a.matchAll(/state\.data = null;[^\n]*/g)].map((m) => m[0]);
   assert.ok(zera.length >= 5);
   for (const linha of zera) assert.ok(/state\.saldo99 = null/.test(linha) || /state\.data = null; state\.idxFor = null; state\.loadError = null/.test(linha), 'sem zerar o saldo: ' + linha);
-  assert.match(a, /App\.version = '1\.6\.2';/);
+  assert.match(a, /App\.version = '1\.7\.0';/);
 });
 
 test('a leitura automática respeita os intervalos do banco (30 s manual, 1 h automática, 5 min entre conferências ao voltar)', () => {
