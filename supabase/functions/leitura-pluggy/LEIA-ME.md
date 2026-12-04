@@ -2,7 +2,7 @@
 
 As mensagens do app que dizem "veja o LEIA-ME" falando de Investimentos, do cofrinho, da Avenue ou das faturas dos cartões se referem a este guia. (O guia do saldo da 99Pay no Mês continua sendo o da pasta `saldo-99pay/`; as duas funções convivem.)
 
-**Situação em 03/12/2026 (versão 1.7.0):** o código está pronto e foi testado no meu ambiente de teste (Pluggy e Supabase **simulados**). **Nada disto foi aplicado no Supabase de verdade nem publicado no GitHub Pages ainda**: o banco (passo 1), a função (passo 2) e os segredos de conexão (passo 3) estão pendentes, e o app só vai ao ar quando o pedido de mesclagem for aceito por você (passo 4). **Ninguém viu uma leitura real funcionar ainda.** O item 9 diz exatamente o que falta provar.
+**Situação em 03/12/2026 (versão 1.7.0):** o código foi testado no meu ambiente de teste (Pluggy e Supabase **simulados**). **No Supabase de verdade, os passos 1 e 2 já foram feitos hoje**: a função `leitura-pluggy` foi publicada (por volta das 22h50) e o banco (`05_leitura_pluggy.sql`) foi aplicado às 23h14, como a migração `leitura_pluggy_05`; as duas coisas foram conferidas depois (o resto do banco ficou idêntico ao de antes, as 2 tabelas novas estão vazias e só o admin as enxerga, e o texto da função no ar é idêntico ao `index.ts`). **Continuam pendentes:** as autorizações dos bancos na Pluggy e os segredos de conexão (passo 3, **só você**) e a publicação do app 1.7.0 no GitHub Pages (passo 4, só quando você mandar mesclar o pedido). **Ninguém viu uma leitura real funcionar ainda**, e nenhuma leitura foi disparada no ar. O item 9 diz exatamente o que falta provar.
 
 ---
 
@@ -57,8 +57,8 @@ Tudo isso passa pelas regras de sempre do banco: quem não pode editar não cons
 
 | Passo | Quem | Autorização | Situação em 03/12 |
 |---|---|---|---|
-| 1. Criar as 2 tabelas e as 3 funções no banco (`05_leitura_pluggy.sql`) | você no SQL Editor, **ou eu** | eu só faço com a sua ordem expressa, com cópia de segurança e contagens **antes** e conferência **depois** | **Pendente** |
-| 2. Publicar a função `leitura-pluggy` (com "Verify JWT" desligado) | você no editor do Supabase, **ou eu** | idem; depois eu comparo o texto no ar com o `index.ts` | **Pendente** |
+| 1. Criar as 2 tabelas e as 3 funções no banco (`05_leitura_pluggy.sql`) | você no SQL Editor, **ou eu** | eu só faço com a sua ordem expressa, com cópia de segurança e contagens **antes** e conferência **depois** | **Feito em 03/12 (23h14)**, com a sua ordem, e conferido depois |
+| 2. Publicar a função `leitura-pluggy` (com "Verify JWT" desligado) | você no editor do Supabase, **ou eu** | idem; depois eu comparo o texto no ar com o `index.ts` | **Feito em 03/12 (por volta das 22h50)**; o texto no ar é idêntico ao `index.ts` |
 | 3. Ligar as contas na Pluggy e criar os segredos de conexão | **só você** | os IDs e as chaves **nunca passam por mim nem pelo chat** | **Pendente (você)** |
 | 4. Publicar o app 1.7.0 (aceitar o pedido de mesclagem no GitHub) | **eu**, só com a sua ordem escrita no chat | o `main` é o que os celulares leem | **Pendente** |
 | 5. Primeira leitura de verdade | você abre o app | — | Pendente |
@@ -201,7 +201,7 @@ Dado com mais de **30 horas** fica marcado como desatualizado na tela.
 - **Avenue:** a forma como o MeuPluggy descreve as posições (e se informa o lucro) é a parte mais incerta; o app mostra o que vier e esconde o que não vier.
 - **O ligar cartão → item:** é sugerido pelo nome e pode precisar do seu ajuste na primeira vez.
 - **No celular** (APK e Chrome do Android): só foi visto no Chromium do computador, com tela estreita simulada.
-- **No Supabase de verdade:** o `05` e a função só foram aplicados em bancos de teste.
+- **No Supabase de verdade:** o `05` e a função já estão instalados (03/12/2026) e conferidos (o resto do banco ficou idêntico; o texto da função no ar é idêntico ao `index.ts`), mas **ninguém chamou a função ainda**: o caminho "login de admin → o banco autoriza → Pluggy" nunca rodou de ponta a ponta no ar. A primeira abertura de Investimentos ou do Mês, depois dos passos 3 e 4, é esse teste.
 
 ## 10. Desfazer
 
