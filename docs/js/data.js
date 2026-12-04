@@ -7,7 +7,9 @@
   'use strict';
   var E = window.Engine;
   var sb = null, cfg = null;
-  var CACHE_KEY = 'orc.cache.v1:', PROFILE_KEY = 'orc.perfil.v1:';
+  // FATURA_KEY: o que é só preferência deste aparelho nas faturas dos cartões (qual item do orçamento é cada cartão e se o app
+  // lança sozinho). Não tem nenhum valor em dinheiro. Sai do aparelho junto com o resto quando ninguém está logado (wipeAll).
+  var CACHE_KEY = 'orc.cache.v1:', PROFILE_KEY = 'orc.perfil.v1:', FATURA_KEY = 'orc.fatura.v1:';
 
   // ── armazenamento local (localStorage pode falhar: sempre com try/catch) ──
   var store = {
@@ -127,7 +129,7 @@
       var del = [];
       for (var i = 0; i < localStorage.length; i++) {
         var k = localStorage.key(i);
-        if (k && (k.indexOf(CACHE_KEY) === 0 || k.indexOf(PROFILE_KEY) === 0)) del.push(k);
+        if (k && (k.indexOf(CACHE_KEY) === 0 || k.indexOf(PROFILE_KEY) === 0 || k.indexOf(FATURA_KEY) === 0)) del.push(k);
       }
       del.forEach(function (k) { localStorage.removeItem(k); });
     } catch (e) {}
@@ -614,6 +616,400 @@
     return sb.rpc('admin_set_role', { p_user: userId, p_role: role }).then(function (r) { return r.error ? fail(r.error) : good(); }, fail);
   }
 
+  // ── Pluggy: faturas dos cartões, Avenue e cofrinho da 99Pay (só leitura; só o admin vê) ──────────────────────────────
+  // Quem lê o MeuPluggy é a função "leitura-pluggy" do Supabase (pasta supabase/functions/leitura-pluggy); o app nunca fala com a
+  // Pluggy e não guarda chave nenhuma dela. A função grava o resultado, já conferido, em pluggy_snapshots (uma linha por área) e
+  // cada tentativa no diário pluggy_reads (arquivo 05_leitura_pluggy.sql); as duas tabelas só o admin consegue ler. O app só LÊ
+  // essas tabelas e pede a leitura à função. Nada disso vai para a cópia do aparelho: fica só na memória. A única coisa guardada
+  // no aparelho é a escolha de qual item do orçamento é cada cartão (e se o app lança sozinho), sem valor nenhum: veja faturaPrefs.
+  // installed:false = o banco ainda não tem as tabelas (05 não rodou): o app segue normal e as telas explicam o que fazer.
+  var PLG = { FN: 'leitura-pluggy', SNAP: 'pluggy_snapshots', DIARIO: 'pluggy_reads', PEDIDO_MS: 60000, VELHO_H: 30, PENDENTE_S: 120, AUTO_H: 6 };
+  var PLG_AREAS = ['cofrinho', 'internacional', 'faturas'];
+  var PLG_SUAVES = ['em_andamento', 'limite_diario', 'intervalo'];   // recusas de propósito do banco: não são defeito
+  var PLG_SEGREDO = {   // o segredo (só o NOME) que liga cada área ao MeuPluggy (e, nas faturas, cada banco)
+    cofrinho: 'PLUGGY_ITEM_ID', internacional: 'PLUGGY_ITEM_AVENUE', faturas: 'PLUGGY_ITEM_CAIXA, PLUGGY_ITEM_PICPAY ou PLUGGY_ITEM_INTER',
+    caixa: 'PLUGGY_ITEM_CAIXA', picpay: 'PLUGGY_ITEM_PICPAY', inter: 'PLUGGY_ITEM_INTER'
+  };
+  var PLG_VERSOES = 'O app e a função de leitura não combinam (versões diferentes). Atualize o app e tente de novo.';
+  var PLG_TEXTO = {
+    em_andamento: 'Já tem uma leitura em andamento. Espere um instante.',
+    limite_diario: 'Esta parte já foi lida 24 vezes nas últimas 24 horas. Tente de novo mais tarde.',
+    sem_login: 'Sua sessão expirou. Entre de novo.',
+    sem_permissao: 'Só o admin pode ler os investimentos e as faturas.',
+    origem_invalida: PLG_VERSOES,
+    area_invalida: PLG_VERSOES,
+    use_post: PLG_VERSOES,
+    origem_nao_permitida: 'A função de leitura não aceitou o endereço deste app. No Supabase, confira o segredo APP_ORIGIN (veja o LEIA-ME).',
+    funcao_nao_configurada: 'A função de leitura está instalada, mas faltam segredos dela no Supabase (veja o LEIA-ME).',
+    area_nao_configurada: 'Falta ligar esta conexão. No Supabase, informe o segredo {segredo} (veja o LEIA-ME).',
+    funcao_nao_instalada: 'A função leitura-pluggy ainda não foi instalada no Supabase (veja o LEIA-ME).',
+    sem_resposta_da_funcao: 'Não consegui falar com a função de leitura. Veja se a internet está boa; se estiver, a função pode não estar instalada ou não aceitou o endereço do app (veja o LEIA-ME).',
+    resposta_estranha: 'A função respondeu algo que o app não entendeu. Nada foi alterado.',
+    banco_sem_migracao: 'O banco ainda não tem a leitura dos investimentos e das faturas. No Supabase, rode o arquivo 05_leitura_pluggy.sql.',
+    banco_indisponivel: 'O Supabase não respondeu direito. Tente de novo em instantes.',
+    gravacao_falhou: 'Li os dados, mas não consegui gravar o resultado. Tente de novo.',
+    pluggy_login_recusado: 'A Pluggy recusou as chaves da função. Confira os segredos PLUGGY_CLIENT_ID e PLUGGY_CLIENT_SECRET no Supabase.',
+    pluggy_limite: 'A Pluggy pediu para esperar (muitas consultas). Tente de novo mais tarde.',
+    pluggy_indisponivel: 'A Pluggy está fora do ar agora. Tente de novo mais tarde.',
+    item_nao_encontrado: 'A Pluggy não encontrou esta conexão. No MeuPluggy, veja se ela ainda está conectada e confira o segredo {segredo}.',
+    pluggy_resposta_inesperada: 'A Pluggy respondeu algo que a função não entendeu. Nada foi alterado.',
+    produto_indisponivel: 'O MeuPluggy não libera esse tipo de dado desta conexão. Nada foi alterado.',
+    sem_hora_do_dado: 'A Pluggy não disse quando o dado foi atualizado, então não mostro os valores (poderiam estar velhos sem eu saber).',
+    erro_interno: 'Deu erro dentro da função (não foi a Pluggy). Tente de novo; se repetir, veja os logs da função no Supabase.',
+    sem_resposta: 'A leitura anterior não terminou (a função não respondeu a tempo).'
+  };
+  var PLG_SITUACAO = {   // situação da conexão no MeuPluggy (UPDATED não precisa de aviso)
+    UPDATING: 'O MeuPluggy está atualizando agora; os valores podem mudar em alguns minutos.',
+    LOGIN_ERROR: 'O MeuPluggy não conseguiu entrar na conta. Abra o MeuPluggy e reconecte.',
+    OUTDATED: 'A última atualização do MeuPluggy deu erro, então o dado pode estar velho. Abra o MeuPluggy e toque em Atualizar.',
+    WAITING_USER_INPUT: 'O MeuPluggy está esperando uma ação sua. Abra o MeuPluggy.'
+  };
+  var FAT_BANCOS = { caixa: 'Caixa', picpay: 'PicPay', inter: 'Inter' };
+  function plgHas(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+
+  // Texto em português para um código da função (ou do banco). Código que o app não conhece aparece como está (só letras
+  // minúsculas, números e _), nunca texto vindo de fora. area: de qual parte é a falha (só muda o nome do segredo citado).
+  function pluggyText(code, waitS, area) {
+    var c = typeof code === 'string' && /^[a-z0-9_]{1,40}$/.test(code) ? code : 'erro_interno';
+    if (c === 'intervalo') return waitS > 0 ? 'Leitura feita há pouco. Dá para ler de novo em ' + F().waitText(waitS) + '.' : 'Leitura feita há pouco. Espere um pouco para ler de novo.';
+    if (!plgHas(PLG_TEXTO, c)) return 'Não deu certo (código ' + c + ').';
+    return PLG_TEXTO[c].replace('{segredo}', typeof area === 'string' && plgHas(PLG_SEGREDO, area) ? PLG_SEGREDO[area] : 'da conexão');
+  }
+  function pluggyHint(itemStatus) {
+    return typeof itemStatus === 'string' && plgHas(PLG_SITUACAO, itemStatus) ? PLG_SITUACAO[itemStatus] : '';
+  }
+
+  // Resposta da função -> { ok:true, area, qtd, dataAt, itemStatus } ou { ok:false, code, soft, wait, itemStatus, error }.
+  // O texto mostrado é sempre o nosso (pluggyText). Os valores NÃO vêm na resposta: o app lê o que a função gravou no banco.
+  function pluggyReply(b, status, area) {
+    if (b && b.ok === true && typeof b.dado_em === 'string' && !isNaN(F().toMs(b.dado_em))) {
+      return good({
+        area: area, qtd: typeof b.qtd === 'number' && isFinite(b.qtd) ? b.qtd : 0, dataAt: b.dado_em,
+        itemStatus: typeof b.item_status === 'string' && /^[A-Z_]{1,30}$/.test(b.item_status) ? b.item_status : null
+      });
+    }
+    var code = b && typeof b.codigo === 'string' && /^[a-z0-9_]{1,40}$/.test(b.codigo) ? b.codigo
+      : status === 404 ? 'funcao_nao_instalada' : status === 401 ? 'sem_login' : status === 403 ? 'sem_permissao' : status === 503 ? 'funcao_nao_configurada' : 'resposta_estranha';
+    var wait = b && typeof b.espere_s === 'number' && isFinite(b.espere_s) ? Math.min(86400, Math.max(1, Math.ceil(b.espere_s))) : 0;
+    var st = b && typeof b.item_status === 'string' && /^[A-Z_]{1,30}$/.test(b.item_status) ? b.item_status : null;
+    return { ok: false, code: code, soft: PLG_SUAVES.indexOf(code) >= 0, wait: wait, itemStatus: st, error: pluggyText(code, wait, area) };
+  }
+  // Pede uma leitura de UMA área à função. origem: 'ao_abrir' (automática) ou 'manual' (botão). Nunca lança erro.
+  function readPluggy(area, origem) {
+    function semResposta() { return pluggyReply({ codigo: 'sem_resposta_da_funcao' }, 0, area); }
+    if (PLG_AREAS.indexOf(area) < 0) return Promise.resolve(pluggyReply({ codigo: 'area_invalida' }, 0, area));
+    return withSession(function () {
+      return sb.functions.invoke(PLG.FN, { body: { area: area, origem: origem }, timeout: PLG.PEDIDO_MS }).then(function (r) {
+        if (!r.error) return pluggyReply(r.data, 200, area);
+        var res = r.error.context;   // resposta com status de erro (401, 403, 404, 503...): o corpo traz o código quando é da nossa função
+        if (r.error.name === 'FunctionsHttpError' && res && typeof res.json === 'function') {
+          return res.json().then(function (b) { return pluggyReply(b, res.status, area); }, function () { return pluggyReply(null, res.status, area); });
+        }
+        return semResposta();          // sem rede, tempo esgotado ou bloqueio do navegador (CORS)
+      }, semResposta);
+    }).then(function (r) {
+      // sem sessão, withSession devolve um erro sem código: sem rede vira "sem resposta"; o resto, "sessão expirou"
+      if (r && r.ok === false && !r.code) return r.raw && r.raw.message === 'Failed to fetch' ? semResposta() : pluggyReply({ codigo: 'sem_login' }, 401, area);
+      return r;
+    });
+  }
+
+  // Resultados guardados e diário (o mais novo primeiro). snaps = { cofrinho, internacional, faturas } (só as que existem).
+  // installed:false = as tabelas ainda não existem. Só colunas de situação e horário no diário (sem valores).
+  function loadPluggy() {
+    return withSession(function () {
+      return Promise.all([
+        sb.from(PLG.SNAP).select('area,saved_at,data_as_of,item_status,payload'),
+        sb.from(PLG.DIARIO).select('id,area,source,requested_at,finished_at,ok,data_as_of,item_status,error,qtd').order('requested_at', { ascending: false }).limit(60)
+      ]).then(function (rs) {
+        var a = rs[0], b = rs[1], bad = a.error || b.error;
+        if (bad) return missingTable(bad, a.error ? PLG.SNAP : PLG.DIARIO) ? good({ installed: false, snaps: {}, rows: [] }) : fail(bad);
+        var snaps = {};
+        (a.data || []).forEach(function (s) { if (s && PLG_AREAS.indexOf(s.area) >= 0) snaps[s.area] = s; });
+        return good({ installed: true, snaps: snaps, rows: b.data || [] });
+      }, fail);
+    });
+  }
+
+  // ── conferência do que está guardado ───────────────────────────────────
+  // A função só grava depois de conferir e o banco confere de novo; o app confere uma terceira vez antes de desenhar, para
+  // um dado fora do combinado (versão nova do app com versão velha da função, ou o contrário) nunca derrubar a tela.
+  // Devolve o conteúdo limpo ou null. Valores sempre em centavos (inteiros).
+  var PLG_LIMITE = 99999999999;
+  function plgInt(x) { return typeof x === 'number' && isFinite(x) && Math.floor(x) === x && Math.abs(x) <= PLG_LIMITE ? x : null; }
+  function plgUint(x) { var n = plgInt(x); return n !== null && n >= 0 ? n : null; }
+  function plgTxt(x, max) {
+    if (typeof x !== 'string') return null;
+    var t = x.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim();
+    return t === '' ? null : (t.length > max ? t.slice(0, max) : t);
+  }
+  function plgDia(x) {
+    var m = typeof x === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(x) : null;
+    if (!m) return null;
+    var a = +m[1], me = +m[2], di = +m[3];
+    return a >= 2000 && a <= 2100 && me >= 1 && me <= 12 && di >= 1 && di <= 31 ? x : null;
+  }
+  function plgMoeda(x) { return typeof x === 'string' && /^[A-Z]{3}$/.test(x) ? x : null; }
+  function pluggyPayload(area, p) {
+    var i, k, x, out, nome, saldo, mo;
+    if (!p || typeof p !== 'object' || Array.isArray(p) || p.v !== 1) return null;
+    if (area === 'cofrinho') {
+      if (!Array.isArray(p.pacotes) || p.pacotes.length > 40 || typeof p.mov_ok !== 'boolean') return null;
+      out = { pacotes: [], movOk: p.mov_ok };
+      for (i = 0; i < p.pacotes.length; i++) {
+        x = p.pacotes[i];
+        nome = x && typeof x === 'object' ? plgTxt(x.nome, 80) : null;
+        saldo = nome ? plgInt(x.saldo) : null;
+        mo = nome ? plgMoeda(x.moeda) : null;
+        if (!nome || saldo === null || !mo || (x.origem !== 'reserva' && x.origem !== 'investimento')) return null;
+        var pac = { nome: nome, origem: x.origem, moeda: mo, saldo: saldo, meses: null };
+        if (x.meses !== undefined && x.meses !== null) {
+          if (typeof x.meses !== 'object' || Array.isArray(x.meses)) return null;
+          var ks = Object.keys(x.meses);
+          if (ks.length > 12) return null;
+          pac.meses = {};
+          for (k = 0; k < ks.length; k++) {
+            var mv = x.meses[ks[k]], vin = mv && typeof mv === 'object' ? plgUint(mv['in']) : null, vout = mv && typeof mv === 'object' ? plgUint(mv.out) : null;
+            if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(ks[k]) || vin === null || vout === null) return null;
+            pac.meses[ks[k]] = { 'in': vin, out: vout };
+          }
+        }
+        out.pacotes.push(pac);
+      }
+      return out;
+    }
+    if (area === 'internacional') {
+      if (!Array.isArray(p.posicoes) || p.posicoes.length > 200 || !Array.isArray(p.contas) || p.contas.length > 10) return null;
+      out = { posicoes: [], contas: [] };
+      for (i = 0; i < p.posicoes.length; i++) {
+        x = p.posicoes[i];
+        nome = x && typeof x === 'object' ? plgTxt(x.nome, 80) : null;
+        var tipo = nome ? plgTxt(x.tipo, 20) : null;
+        saldo = nome ? plgInt(x.saldo) : null;
+        mo = nome ? plgMoeda(x.moeda) : null;
+        if (!nome || !tipo || saldo === null || !mo) return null;
+        var lucro = x.lucro === undefined || x.lucro === null ? null : plgInt(x.lucro);
+        if (x.lucro !== undefined && x.lucro !== null && lucro === null) return null;
+        var qtd = x.qtd === undefined || x.qtd === null ? null : (typeof x.qtd === 'number' && isFinite(x.qtd) ? x.qtd : false);
+        if (qtd === false) return null;
+        out.posicoes.push({ nome: nome, tipo: tipo, moeda: mo, saldo: saldo, lucro: lucro, qtd: qtd });
+      }
+      for (i = 0; i < p.contas.length; i++) {
+        x = p.contas[i];
+        nome = x && typeof x === 'object' ? plgTxt(x.nome, 80) : null;
+        saldo = nome ? plgInt(x.saldo) : null;
+        mo = nome ? plgMoeda(x.moeda) : null;
+        if (!nome || saldo === null || !mo) return null;
+        out.contas.push({ nome: nome, moeda: mo, saldo: saldo });
+      }
+      return out;
+    }
+    if (area === 'faturas') {
+      if (!Array.isArray(p.cartoes) || p.cartoes.length > 20 || !Array.isArray(p.bancos) || p.bancos.length < 1 || p.bancos.length > 3) return null;
+      out = { cartoes: [], bancos: [] };
+      for (i = 0; i < p.cartoes.length; i++) {
+        x = p.cartoes[i];
+        nome = x && typeof x === 'object' ? plgTxt(x.nome, 80) : null;
+        if (!nome || !plgHas(FAT_BANCOS, x.banco) || typeof x.lidas !== 'boolean' || !Array.isArray(x.faturas) || x.faturas.length > 36) return null;
+        var bandeira = x.bandeira === undefined || x.bandeira === null ? null : plgTxt(x.bandeira, 20);
+        var fin = x.final === undefined || x.final === null ? null : (typeof x.final === 'string' && /^[0-9A-Za-z]{1,8}$/.test(x.final) ? x.final : false);
+        if (fin === false || (x.bandeira != null && !bandeira)) return null;
+        var fats = [];
+        for (k = 0; k < x.faturas.length; k++) {
+          var f = x.faturas[k], venc = f && typeof f === 'object' ? plgDia(f.venc) : null, total = venc ? plgInt(f.total) : null;
+          var fecha = f && (f.fecha === undefined || f.fecha === null) ? null : (f ? plgDia(f.fecha) : null);
+          if (!venc || total === null || (f.fecha != null && !fecha)) return null;
+          fats.push({ venc: venc, fecha: fecha, total: total });
+        }
+        out.cartoes.push({ banco: x.banco, nome: nome, bandeira: bandeira, final: fin, lidas: x.lidas, faturas: fats });
+      }
+      var vistos = {};
+      for (i = 0; i < p.bancos.length; i++) {
+        x = p.bancos[i];
+        if (!x || typeof x !== 'object' || !plgHas(FAT_BANCOS, x.banco) || typeof x.ok !== 'boolean' || plgHas(vistos, x.banco)) return null;
+        vistos[x.banco] = true;
+        var erro = x.erro === undefined || x.erro === null ? null : (typeof x.erro === 'string' && /^[a-z0-9_]{1,40}$/.test(x.erro) ? x.erro : false);
+        var sit = x.status === undefined || x.status === null ? null : (typeof x.status === 'string' && /^[A-Z_]{1,30}$/.test(x.status) ? x.status : false);
+        var em = x.dado_em === undefined || x.dado_em === null ? null : (typeof x.dado_em === 'string' && !isNaN(F().toMs(x.dado_em)) ? x.dado_em : false);
+        if (erro === false || sit === false || em === false || (x.ok && em === null) || (!x.ok && erro === null)) return null;
+        out.bancos.push({ banco: x.banco, ok: x.ok, erro: erro, status: sit, dadoEm: em });
+      }
+      for (i = 0; i < out.cartoes.length; i++) {   // todo cartão pertence a um banco lido (o banco de dados também exige isso)
+        var bn = out.cartoes[i].banco, bom = out.bancos.some(function (b) { return b.banco === bn && b.ok; });
+        if (!bom) return null;
+      }
+      return out;
+    }
+    return null;
+  }
+
+  // Resumo de UMA área para a tela: o último resultado bom guardado (snap = linha de pluggy_snapshots da área, ou null), se está
+  // velho (dado com mais de 30 h: o MeuPluggy atualiza a cada 24 h) e o que houve na última tentativa (rows = diário, mais nova
+  // primeiro, de todas as áreas). O último resultado bom continua à mostra mesmo que a última tentativa tenha falhado.
+  function pluggySummary(area, snap, rows, nowMs) {
+    var now = nowMs == null ? Date.now() : nowMs, list = Array.isArray(rows) ? rows : [], first = null, i, t;
+    for (i = 0; i < list.length; i++) if (list[i] && list[i].area === area) { first = list[i]; break; }
+    var out = { has: false, bad: false, payload: null, dataAt: null, savedAt: null, old: false, itemStatus: null, pending: false, fail: null, lastAt: NaN };
+    if (snap && typeof snap === 'object' && snap.area === area) {
+      var p = pluggyPayload(area, snap.payload);
+      t = F().toMs(snap.data_as_of);
+      if (p && !isNaN(t)) {
+        out.has = true; out.payload = p; out.dataAt = snap.data_as_of; out.savedAt = snap.saved_at || null;
+        out.itemStatus = snap.item_status || null;
+        out.old = now - t > PLG.VELHO_H * 3600000;
+      } else out.bad = true;   // existe, mas não está no formato que este app entende (app e função de versões diferentes)
+    }
+    if (first) {
+      out.lastAt = F().toMs(first.requested_at);
+      if (first.ok === false) out.fail = { code: first.error || 'erro_interno', at: first.finished_at || first.requested_at, itemStatus: first.item_status || null };
+      else if (first.ok == null) {   // leitura que começou e não terminou
+        if (!isNaN(out.lastAt) && now - out.lastAt < PLG.PENDENTE_S * 1000) out.pending = true;
+        else out.fail = { code: 'sem_resposta', at: first.requested_at, itemStatus: null };
+      }
+    }
+    return out;
+  }
+  // A leitura automática (ao abrir o app) vale a pena agora? Só se a última tentativa desta área, de qualquer origem, tem mais de 6 h:
+  // é o intervalo que o banco aceita. Tentativa em andamento: não.
+  function pluggyAutoDue(sum, nowMs) {
+    var now = nowMs == null ? Date.now() : nowMs;
+    if (!sum || sum.pending) return false;
+    return isNaN(sum.lastAt) || now - sum.lastAt >= PLG.AUTO_H * 3600000;
+  }
+
+  // ── faturas dos cartões -> itens do orçamento ──────────────────────────
+  // Cada cartão que a Pluggy mostra precisa ser ligado a UM item de saída do orçamento (o que você já usa para a fatura dele).
+  // A ligação é feita sozinha só quando o nome não deixa dúvida: exatamente um item do tipo cartão que cita o banco como palavra
+  // inteira ("INTER" sim, "INTERNET CASA" não). Do contrário a pessoa escolhe uma vez (fica guardado neste aparelho).
+  function semAcento(s) {
+    var t = String(s == null ? '' : s).toLowerCase();
+    if (t.normalize) t = t.normalize('NFD').replace(/[̀-ͯ]/g, '');
+    return t;
+  }
+  function citaBanco(nome, banco) {
+    var t = semAcento(nome), ws = t.split(/[^a-z0-9]+/);
+    if (banco === 'picpay') return ws.indexOf('picpay') >= 0 || t.replace(/[^a-z0-9]/g, '').indexOf('picpay') >= 0;   // "PIC PAY" também vale
+    return ws.indexOf(banco) >= 0;
+  }
+  function faturaKey(c) {
+    var fim = c.final ? String(c.final).toLowerCase() : semAcento(c.nome).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+    return c.banco + '|' + (fim || 'cartao');
+  }
+  // Os itens que a pessoa pode escolher para um cartão do banco (do mais provável para o menos): { certos, lista }.
+  function faturaOpcoes(saidas, banco) {
+    function rank(it) {
+      var cita = citaBanco(it.name, banco) || citaBanco(it.card_name, banco);
+      return it.type === 'cartao' && cita ? 0 : cita ? 1 : it.type === 'cartao' ? 2 : 3;
+    }
+    var lista = saidas.slice().sort(function (a, b) {
+      var d = rank(a) - rank(b);
+      if (d) return d;
+      var x = semAcento(a.name), y = semAcento(b.name);
+      return x < y ? -1 : x > y ? 1 : 0;
+    });
+    return { certos: lista.filter(function (it) { return rank(it) === 0; }), lista: lista.slice(0, 80).map(function (it) { return { id: it.id, name: it.name, type: it.type }; }) };
+  }
+  // O que fazer com as faturas lidas. Entrada: { snap (pluggyPayload da área faturas), data (os dados do orçamento), idx (o índice do
+  // motor, Engine.buildIndex(data)), links ({ chave do cartão: id do item }), month ("AAAA-MM" de hoje), today ("AAAA-MM-DD" de hoje) }.
+  // Saída:
+  //   cards: cada cartão com o item ligado (how: 'escolha' = a pessoa escolheu; 'nome' = só um item combina; null = precisa escolher),
+  //          as opções para escolher e as faturas dele (mês de pagamento = mês do vencimento; closed = a fatura já fechou);
+  //   rows:  uma linha por (item, mês de pagamento) com a soma das faturas que caem ali, o que o app tem hoje nesse mês (now) e a ação:
+  //     'preencher' (mês VAZIO = sem valor lançado nem previsto, de hoje em diante, fatura fechada, uma só: o app lança sozinho),
+  //     'igual' (já está lançado o mesmo valor), 'diferente' (há outro valor lançado ou previsto: só com botão),
+  //     'passado' (mês que já passou, sem valor: só com botão), 'aberta' (a fatura ainda não fechou: o valor ainda muda),
+  //     'soma' (mais de uma fatura ou cartão no mesmo item: só com botão), 'zerada' (total zero ou crédito: nada a lançar);
+  //   fill:  as linhas 'preencher'.
+  // Nunca grava nada: quem grava é fillEntry (só em mês vazio) ou a ação explícita da pessoa.
+  function planFaturas(o) {
+    var out = { cards: [], rows: [], fill: [] };
+    var snap = o && o.snap, data = o && o.data, idx = o && o.idx;
+    if (!snap || !data || !idx || !Array.isArray(snap.cartoes)) return out;
+    var links = o.links || {}, cur = o.month, today = o.today, byId = {}, saidas = [], ligados = {};
+    (data.items || []).forEach(function (it) {
+      if (!it || typeof it.id !== 'string') return;
+      byId[it.id] = it;
+      if (it.kind === 'saida' && it.active !== false && it.carry_over !== true && !it.sim) saidas.push(it);
+    });
+    snap.cartoes.forEach(function (c) {
+      var key = faturaKey(c), op = faturaOpcoes(saidas, c.banco), it = null, how = null, saved = links[key];
+      if (typeof saved === 'string' && byId[saved] && saidas.indexOf(byId[saved]) >= 0) { it = byId[saved]; how = 'escolha'; }
+      else if (op.certos.length === 1) { it = op.certos[0]; how = 'nome'; }
+      if (it) ligados[it.id] = (ligados[it.id] || 0) + 1;
+      out.cards.push({
+        key: key, banco: c.banco, nome: c.nome, bandeira: c.bandeira, final: c.final, lidas: c.lidas,
+        item: it ? { id: it.id, name: it.name } : null, how: how, opcoes: op.lista,
+        faturas: c.faturas.map(function (b) {
+          // fechada: o banco informa quando fechou; sem isso, só vale como fechada se o vencimento já chegou
+          var closed = b.fecha ? b.fecha <= today : b.venc <= today;
+          return { venc: b.venc, fecha: b.fecha, total: b.total, month: b.venc.slice(0, 7), closed: closed };
+        })
+      });
+    });
+    var grupos = {}, ordem = [];
+    out.cards.forEach(function (card) {
+      if (!card.item || !card.lidas) return;
+      card.faturas.forEach(function (b) {
+        var gk = card.item.id + '|' + b.month, g = grupos[gk];
+        if (!g) { g = grupos[gk] = { itemId: card.item.id, itemName: card.item.name, month: b.month, cents: 0, n: 0, cartoes: [], closed: true, venc: b.venc }; ordem.push(gk); }
+        g.cents += b.total; g.n++;
+        if (g.cartoes.indexOf(card.key) < 0) g.cartoes.push(card.key);
+        if (!b.closed) g.closed = false;
+        if (b.venc < g.venc) g.venc = b.venc;
+      });
+    });
+    ordem.forEach(function (gk) {
+      var g = grupos[gk], now = fatAmountAt(idx, byId[g.itemId], g.month), action;
+      // "vazio" = nada lançado e nada previsto (previsto de R$ 0,00 também não diz nada). Um zero LANÇADO pela pessoa não é vazio.
+      var vazio = now.source === 'vazio' || (now.source === 'previsto' && now.cents === 0);
+      if (g.cents <= 0) action = 'zerada';
+      else if (!vazio) action = now.cents === g.cents ? 'igual' : (g.closed ? 'diferente' : 'aberta');   // fatura aberta ainda muda: o aviso vem antes do botão
+      else if (g.month < cur) action = 'passado';
+      else if (!g.closed) action = 'aberta';
+      else if (g.n === 1 && ligados[g.itemId] === 1) action = 'preencher';
+      else action = 'soma';
+      out.rows.push({ itemId: g.itemId, itemName: g.itemName, month: g.month, cents: g.cents, n: g.n, cartoes: g.cartoes, closed: g.closed, venc: g.venc, now: now, action: action });
+    });
+    out.rows.sort(function (a, b) { return a.month < b.month ? -1 : a.month > b.month ? 1 : (a.itemName < b.itemName ? -1 : a.itemName > b.itemName ? 1 : 0); });
+    out.fill = out.rows.filter(function (r) { return r.action === 'preencher'; });
+    return out;
+  }
+  function fatAmountAt(idx, item, month) { return E.amountAt(idx, item, E.mi(month)); }
+
+  // Lança o valor de um mês SÓ se o mês ainda está vazio no banco: o pedido vira "inserir, ignorando se já existe", então nunca
+  // sobrescreve um valor que a pessoa (ou outro aparelho) já tenha colocado. Devolve { ok:true, written } (written:false = já havia valor).
+  function fillEntry(itemId, month, cents) {
+    return withSession(function () {
+      return sb.from('budget_entries').upsert({ item_id: itemId, month: E.toDbDate(month), amount: cents / 100 }, { onConflict: 'item_id,month', ignoreDuplicates: true })
+        .select().then(must).then(function (r) { return good({ written: !!(r.data && r.data.length) }); }, fail);
+    });
+  }
+
+  // Preferências DESTE aparelho para as faturas (sem valores em dinheiro): links = { chave do cartão: id do item }; auto = o app
+  // lança sozinho as faturas fechadas em meses vazios (ligado, se a pessoa não desligou). Só entra o que tem o formato esperado.
+  // Só passa chave no formato de faturaKey ("banco|final") apontando para um id de item (uuid): na ida e na volta.
+  function faturaLinksOk(links) {
+    var out = {};
+    if (links && typeof links === 'object') {
+      Object.keys(links).forEach(function (k) {
+        var v = links[k];
+        if (/^[a-z]{3,8}\|[a-z0-9-]{1,40}$/.test(k) && typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)) out[k] = v;
+      });
+    }
+    return out;
+  }
+  function faturaPrefs(uid) {
+    var raw = uid ? store.get(FATURA_KEY + uid, null) : null, out = { links: {}, auto: true };
+    if (raw && typeof raw === 'object') {
+      if (raw.auto === false) out.auto = false;
+      out.links = faturaLinksOk(raw.links);
+    }
+    return out;
+  }
+  function saveFaturaPrefs(uid, prefs) {
+    return !!uid && store.set(FATURA_KEY + uid, { auto: !prefs || prefs.auto !== false, links: faturaLinksOk(prefs && prefs.links) });
+  }
+
   App.data = {
     store: store, configured: configured, configProblem: configProblem, problem: function () { return problem; }, init: init, explain: explain, uuid: uuid,
     getSession: getSession, openSession: openSession, wipeAll: wipeAll, profileKey: function (uid) { return PROFILE_KEY + uid; },
@@ -624,6 +1020,10 @@
     createPurchase: createPurchase, updatePurchase: updatePurchase, deletePurchase: deletePurchase,
     loadSaldo99: loadSaldo99, readSaldo99: readSaldo99, saldo99Summary: saldo99Summary, saldo99Text: saldo99Text, saldo99Hint: saldo99Hint, saldo99Reply: saldo99Reply,
     saldoReal: saldoReal, sameSaldoReal: sameSaldoReal, markTime: markTime,
+    loadPluggy: loadPluggy, readPluggy: readPluggy, pluggyReply: pluggyReply, pluggyText: pluggyText, pluggyHint: pluggyHint, pluggyPayload: pluggyPayload,
+    pluggySummary: pluggySummary, pluggyAutoDue: pluggyAutoDue, pluggyAreas: PLG_AREAS.slice(), pluggyCodes: Object.keys(PLG_TEXTO), pluggySuaves: PLG_SUAVES.slice(),
+    planFaturas: planFaturas, faturaKey: faturaKey, faturaBancos: FAT_BANCOS, fillEntry: fillEntry, faturaPrefs: faturaPrefs, saveFaturaPrefs: saveFaturaPrefs,
+    faturaPrefsKey: function (uid) { return FATURA_KEY + uid; },
     listProfiles: listProfiles, listInvites: listInvites, createInvite: createInvite, revokeInvite: revokeInvite, deleteInvite: deleteInvite, setRole: setRole
   };
 })(window.App = window.App || {});

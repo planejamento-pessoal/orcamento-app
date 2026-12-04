@@ -249,6 +249,184 @@
     return h('div', { 'class': 'ex-falta' }, h('span', { text: kind === 'entrada' ? 'falta receber' : 'falta pagar' }), h('span', { 'class': 'v', text: F.money(b.falta) }));
   }
 
+  // ── faturas dos cartões (Pluggy): só o admin, com o banco instalado ──────────
+  // Mostra, no mês de pagamento que está na tela, as faturas que o MeuPluggy informou (Caixa, PicPay e Inter) e o que o app tem
+  // lançado naquele mês. Quem lança SOZINHO (só mês vazio, fatura fechada) é o app.js; aqui ficam os botões, que só valem com o
+  // toque da pessoa, e a escolha de qual item do orçamento é cada cartão. Nada aqui paga fatura: só lê e anota no orçamento.
+  var FAT_BANCOS = { caixa: 'Caixa', picpay: 'PicPay', inter: 'Inter' };
+  var fatBusy = {};   // lançamentos com pedido em andamento (um toque por vez em cada linha)
+  function cardLabel(c) { return (FAT_BANCOS[c.banco] || c.banco) + (c.final ? ' final ' + c.final : '') + (c.nome ? ' · ' + c.nome : ''); }
+  // Tudo o que o cartão precisa para decidir o que mostrar (null = o cartão não existe para esta pessoa agora).
+  function faturasModel() {
+    var S = App.state.pluggy, st = App.state;
+    if (!S || S.installed !== true || !App.isAdmin() || !st.data) return null;
+    var D = App.data, sum = App.pluggyInfo('faturas'), plan = App.faturasPlan(), month = st.month, atual = month === F.currentMonth();
+    var rows = plan ? plan.rows.filter(function (r) { return r.month === month; }) : [];
+    var soltos = plan ? plan.cards.filter(function (c) { return !c.item && c.lidas && c.faturas.some(function (b) { return b.month === month; }); }) : [];
+    var falhas = sum.has ? sum.payload.bancos.filter(function (b) { return !b.ok; }) : [];
+    var semLer = plan ? plan.cards.filter(function (c) { return !c.lidas; }) : [];
+    var fail = S.err.faturas || (sum.fail ? { text: D.pluggyText(sum.fail.code, 0, 'faturas'), itemStatus: sum.fail.itemStatus } : null);
+    var problema = atual && !!(fail || falhas.length || semLer.length || !sum.has);
+    return { S: S, sum: sum, plan: plan, rows: rows, soltos: soltos, falhas: falhas, semLer: semLer, fail: fail, atual: atual, mostra: rows.length > 0 || soltos.length > 0 || problema };
+  }
+  // Lança o valor da fatura no item, SÓ com o toque da pessoa. Troca de um valor que ela mesma lançou: pergunta antes.
+  function launchBill(r) {
+    var st = App.state, key = r.itemId + '|' + r.month;
+    var item = st.data && st.data.items.filter(function (i) { return i.id === r.itemId; })[0];
+    if (!item || !App.can() || fatBusy[key]) return;
+    function go() {
+      var ops;
+      try { ops = E.planEdit(st.data, item, r.month, r.cents, 'mes'); } catch (e) { d.toast('Não consegui lançar este valor.', 'erro'); return; }
+      fatBusy[key] = true; faturasRefresh();
+      App.data.applyEdit(item.id, ops).then(function (res) {
+        delete fatBusy[key];
+        if (!res.ok) { d.toast(res.error, 'erro'); faturasRefresh(); return; }
+        App.reload(true).then(function () { d.toast('Lançado: ' + item.name + ', ' + F.monthShort(r.month) + ', ' + F.money(r.cents) + '.'); });
+      });
+    }
+    var cur = E.amountAt(App.index(), item, E.mi(r.month));
+    if (cur.source === 'real' && cur.cents !== r.cents) {
+      d.confirmBox({ title: 'Trocar o valor lançado?', text: F.nb(item.name + ' em ' + F.monthLong(r.month) + ' está com ' + F.money(cur.cents) + '. Trocar por ' + F.money(r.cents) + ', o valor da fatura que o banco informou?'), ok: 'Trocar' })
+        .then(function (yes) { if (yes) go(); });
+    } else go();
+  }
+  // O que a linha diz e o botão que oferece (só o toque da pessoa lança).
+  function billNote(r) {
+    var now = r.now, atual = now.source === 'real' ? 'valor lançado' : 'valor previsto';
+    switch (r.action) {
+      case 'igual': return { icon: 'check', text: 'Já está lançado neste mês.' };
+      case 'preencher': return { text: 'Mês vazio.', btn: 'Lançar ' + F.money(r.cents) };
+      case 'passado': return { text: 'Este mês já passou e está vazio no app.', btn: 'Lançar ' + F.money(r.cents) };
+      case 'diferente': return { text: 'No app: ' + F.money(now.cents) + ' (' + atual + ').', btn: 'Usar ' + F.money(r.cents) };
+      case 'aberta': return { icon: 'warn', text: 'Fatura ainda aberta: o valor pode mudar até ela fechar.' + (now.source !== 'vazio' ? ' No app: ' + F.money(now.cents) + ' (' + atual + ').' : ''), btn: 'Lançar mesmo assim' };
+      case 'soma': return { text: r.n + ' faturas neste item, somadas.' + (now.source !== 'vazio' ? ' No app: ' + F.money(now.cents) + ' (' + atual + ').' : ''), btn: 'Lançar a soma ' + F.money(r.cents) };
+      default: return { text: 'Nada a pagar neste mês.' };
+    }
+  }
+  function faturasFill(sec) {
+    var D = App.data, m = faturasModel(), now = Date.now();
+    var head = sec.querySelector('.secao'), body = sec.querySelector('.fat-corpo'), st = sec.querySelector('.fat-status');
+    d.clear(head); d.clear(body);
+    var total = m.rows.reduce(function (a, r) { return a + (r.cents > 0 ? r.cents : 0); }, 0) + m.soltos.reduce(function (a, c) { return a + c.faturas.filter(function (b) { return b.month === App.state.month && b.total > 0; }).reduce(function (x, b) { return x + b.total; }, 0); }, 0);
+    head.appendChild(h('h2', { text: 'Faturas dos cartões' }));
+    head.appendChild(h('span', { 'class': 'total', text: total > 0 ? F.nb(F.money(total)) : '—' }));
+    var lendo = !!m.S.loading.faturas, sum = m.sum;
+
+    if (sum.has) {
+      var quando = F.whenShort(sum.dataAt) + ' (' + F.agoText(sum.dataAt, now) + ')';
+      body.appendChild(sum.old
+        ? h('span', { 'class': 'estado low' }, d.statusIcon('low'), 'Desatualizado: dado de ' + quando)
+        : h('span', { 'class': 'estado ok' }, d.statusIcon('ok'), 'Dado de ' + quando));
+    } else {
+      body.appendChild(h('p', { 'class': 'ajuda', text: lendo || sum.pending ? 'Lendo as faturas…' : sum.bad ? 'O que está guardado não tem o formato esperado. Veja se o app e a função de leitura são da mesma versão.' : 'Ainda não li as faturas dos cartões.' }));
+    }
+    if (m.fail && !lendo) body.appendChild(h('div', { 'class': 'aviso' }, h('b', { text: 'A última leitura falhou. ' }), m.fail.text, sum.has ? ' Mostrando a última leitura boa.' : ''));
+    m.falhas.forEach(function (b) {
+      body.appendChild(h('div', { 'class': 'aviso' }, h('b', { text: (FAT_BANCOS[b.banco] || b.banco) + ': não consegui ler. ' }), D.pluggyText(b.erro, 0, b.banco)));
+    });
+    m.semLer.forEach(function (c) {
+      body.appendChild(h('div', { 'class': 'aviso' }, h('b', { text: cardLabel(c) + ': ' }), 'não vieram as faturas deste cartão. Nada foi lançado por ele.'));
+    });
+    var hint = D.pluggyHint(m.fail ? m.fail.itemStatus : sum.itemStatus);
+    if (hint) body.appendChild(h('p', { 'class': 'ajuda', text: hint }));
+
+    var can = App.can();
+    if (m.rows.length) {
+      var ul = h('ul', { 'class': 'livro' });
+      m.rows.forEach(function (r) {
+        var nt = billNote(r), key = r.itemId + '|' + r.month, ocupado = !!fatBusy[key];
+        var cartoes = m.plan.cards.filter(function (c) { return r.cartoes.indexOf(c.key) >= 0; });
+        var meta = r.n > 1 ? cartoes.map(function (c) { return FAT_BANCOS[c.banco] || c.banco; }).join(' + ') + ' · vence a partir de ' + F.dayShort(r.venc)
+          : (r.closed ? 'Fatura fechada' : 'Fatura aberta') + ' · vence ' + F.dayShort(r.venc) + ' · ' + cartoes.map(cardLabel).join(' + ');
+        ul.appendChild(h('li', { 'class': 'fat-linha' },
+          h('div', { 'class': 'fat-topo' }, h('span', { 'class': 'nome-txt', text: r.itemName }), h('span', { 'class': 'fat-valor', text: F.money(r.cents) })),
+          h('div', { 'class': 'meta', text: meta }),
+          h('div', { 'class': 'fat-acao' },
+            h('span', { 'class': 'fat-nota' }, nt.icon ? d.icon(nt.icon, 'p') : null, F.nb(nt.text)),
+            nt.btn && can ? h('button', { 'class': 'btn p', type: 'button', 'data-foco': 'lancar:' + key, 'aria-disabled': ocupado ? 'true' : null, on: { click: function () { launchBill(r); } } }, ocupado ? 'Lançando…' : F.nb(nt.btn)) : null)));
+      });
+      body.appendChild(ul);
+    }
+    m.soltos.forEach(function (c) {
+      var bs = c.faturas.filter(function (b) { return b.month === App.state.month; });
+      body.appendChild(h('div', { 'class': 'fat-solto' },
+        h('div', { 'class': 'fat-nota' }, h('b', { text: cardLabel(c) }), F.nb(': ' + bs.map(function (b) { return F.money(b.total) + ' (vence ' + F.dayShort(b.venc) + ')'; }).join(' + ') + '. Não sei a qual item do seu orçamento esta fatura pertence.')),
+        can ? h('button', { 'class': 'btn p', type: 'button', 'data-foco': 'ligar:' + c.key, on: { click: function () { linkSheet(c); } } }, 'Escolher o item') : null));
+    });
+    if (!m.rows.length && !m.soltos.length && sum.has) body.appendChild(h('p', { 'class': 'ajuda', text: 'Nenhuma fatura dos cartões cai neste mês.' }));
+
+    body.appendChild(h('div', { 'class': 'inv-botoes' },
+      h('button', { 'class': 'btn p', type: 'button', 'data-foco': 'ler', 'aria-disabled': lendo ? 'true' : null, on: { click: function () { App.pluggyRead('faturas', 'manual'); } } }, d.icon('refresh', 'p'), lendo ? 'Lendo…' : 'Ler agora'),
+      can ? h('button', { 'class': 'btn p', type: 'button', 'data-foco': 'ajustes', on: { click: function () { settingsSheet(); } } }, 'Ajustes') : null,
+      h('a', { 'class': 'btn p', href: MEUPLUGGY, target: '_blank', rel: 'noopener noreferrer' }, 'Abrir MeuPluggy', h('span', { 'class': 'sr', text: ' (abre no navegador)' }))));
+    body.appendChild(h('p', { 'class': 'ajuda', text: 'O mês de pagamento é o do vencimento. O app lança sozinho a fatura que já fechou, quando o mês está vazio; onde já tem valor, só mostra o botão. O cartão Porto Seguro continua manual.' }));
+    var msg = m.S.msg.faturas;
+    st.textContent = lendo ? 'Lendo as faturas…' : (msg ? msg.text : '');
+    st.className = 'ajuda fat-status' + (!lendo && msg && msg.erro ? ' erro' : '');
+  }
+  function faturasCard() {
+    var m = faturasModel();
+    if (!m || !m.mostra) return null;
+    var sec = h('section', { 'aria-label': 'Faturas dos cartões', 'data-faturas': '1' },
+      h('div', { 'class': 'secao' }), h('div', { 'class': 'fat-corpo' }), h('p', { 'class': 'ajuda fat-status', role: 'status' }));
+    faturasFill(sec);
+    return sec;
+  }
+  // Redesenha só o cartão que já está na tela (a lista não pula); o foco volta para o mesmo botão.
+  function faturasRefresh() {
+    if (App.state.tab !== 'mes' || !App.state.data) return;
+    var old = document.querySelector('[data-faturas]'), neu = null;
+    try { neu = faturasCard(); } catch (e) { if (window.console) console.error(e); }
+    if (!old) { if (neu) App.render(true); return; }   // devia aparecer e ainda não está: redesenha a aba (põe no lugar certo)
+    var foco = old.contains(document.activeElement) ? document.activeElement.getAttribute('data-foco') : null;
+    if (!neu) { old.parentNode.removeChild(old); return; }
+    old.parentNode.replaceChild(neu, old);
+    if (foco) {
+      var el = neu.querySelector('[data-foco="' + foco + '"]');
+      if (el) { try { el.focus({ preventScroll: true }); } catch (e) {} }
+    }
+  }
+  // Qual item do orçamento é este cartão? Fica guardado só neste aparelho (sem valor nenhum).
+  function linkSheet(c) {
+    var prefs = App.pluggyPrefs(), rec;
+    var corpo = h('div', null, h('p', { 'class': 'ajuda', style: 'margin:0 0 12px', text: 'Escolha o item do orçamento que recebe a fatura deste cartão. Só neste aparelho.' }));
+    c.opcoes.forEach(function (o) {
+      corpo.appendChild(h('button', {
+        'class': 'btn cheio fat-opcao', type: 'button', 'aria-pressed': c.item && c.item.id === o.id ? 'true' : 'false',
+        on: { click: function () { var links = Object.assign({}, prefs.links); links[c.key] = o.id; rec.close(); App.pluggySetPrefs({ links: links }); } }
+      }, o.name));
+    });
+    rec = d.openSheet({ title: 'Qual item é este cartão?', sub: cardLabel(c), body: corpo });
+  }
+  // Ajustes: lançar sozinho (liga/desliga), os cartões e a que item cada um vai, e a situação de cada banco.
+  function settingsSheet() {
+    var m = faturasModel();
+    if (!m) return;
+    var D = App.data, prefs = App.pluggyPrefs(), rec;
+    var auto = d.chaveRow('Lançar sozinho a fatura que fechou', prefs.auto, function (on) { App.pluggySetPrefs({ auto: on }); });
+    var corpo = h('div', null, auto.el,
+      h('p', { 'class': 'ajuda', style: 'margin:0 0 12px', text: 'O app só lança em mês vazio, de hoje em diante, e depois que a fatura fecha. Onde já existe valor (lançado por você ou previsto), ele não mexe: mostra o botão. Vale só neste aparelho.' }));
+    if (m.plan && m.plan.cards.length) {
+      corpo.appendChild(h('h3', { 'class': 'sub-titulo fat-sub', text: 'Cartões' }));
+      m.plan.cards.forEach(function (c) {
+        corpo.appendChild(h('div', { 'class': 'fat-cartao' },
+          h('div', { 'class': 'fat-cartao-txt' }, h('b', { text: cardLabel(c) }),
+            h('div', { 'class': 'ajuda', text: !c.lidas ? 'Não vieram as faturas deste cartão.' : c.item ? 'Vai para: ' + c.item.name + (c.how === 'nome' ? ' (achei pelo nome)' : '') : 'Ainda sem item no orçamento.' })),
+          h('button', { 'class': 'btn p', type: 'button', on: { click: function () { rec.close(); linkSheet(c); } } }, c.item ? 'Mudar' : 'Escolher')));
+      });
+    }
+    var bancos = m.sum.has ? m.sum.payload.bancos : [];
+    if (bancos.length) {
+      corpo.appendChild(h('h3', { 'class': 'sub-titulo fat-sub', text: 'Bancos' }));
+      bancos.forEach(function (b) {
+        corpo.appendChild(h('div', { 'class': 'fat-cartao' }, h('div', { 'class': 'fat-cartao-txt' }, h('b', { text: FAT_BANCOS[b.banco] || b.banco }),
+          h('div', { 'class': 'ajuda', text: b.ok ? 'Lido. Dado de ' + F.whenShort(b.dadoEm) + ' (' + F.agoText(b.dadoEm, Date.now()) + ').' : D.pluggyText(b.erro, 0, b.banco) }))));
+      });
+    }
+    corpo.appendChild(h('p', { 'class': 'ajuda', style: 'margin-top:14px', text: 'O MeuPluggy só traz cartões que estão no seu CPF e ligados lá. Se uma fatura não aparece, abra o MeuPluggy e toque em Atualizar na conexão do banco.' }));
+    rec = d.openSheet({ title: 'Faturas dos cartões', sub: 'Ajustes', body: corpo, focus: 'none' });
+  }
+
   function render(main) {
     var st = App.state, idx = App.index(), settings = st.data.settings, month = st.month;
     var v = E.monthView(idx, month), minC = E.minCents(settings);
@@ -314,6 +492,8 @@
     if (v.carry) main.appendChild(carrySection(v.carry, month, info));
     try { var s99 = saldo99Card(); if (s99) main.appendChild(s99); }   // um defeito neste cartão nunca derruba a aba
     catch (e) { if (window.console) console.error(e); }
+    try { var fat = faturasCard(); if (fat) main.appendChild(fat); }   // idem: o cartão das faturas é só leitura e só do admin
+    catch (e) { if (window.console) console.error(e); }
     main.appendChild(section('Saídas', 'saida', v.saidas, v.totalSaidas, month, 'Nenhuma saída neste mês.', ctx, v.baixa.saidas));
     main.appendChild(section('Entradas', 'entrada', v.entradas, v.totalEntradas, month, 'Nenhuma entrada neste mês.', ctx, v.baixa.entradas));
 
@@ -346,5 +526,5 @@
     }
   }
 
-  App.views.mes = { render: render, saldo99Refresh: saldo99Refresh };
+  App.views.mes = { render: render, saldo99Refresh: saldo99Refresh, faturasRefresh: faturasRefresh };
 })(window.App = window.App || {});

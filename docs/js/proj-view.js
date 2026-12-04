@@ -1,6 +1,7 @@
 /* ════════════════════════════════════════════════════════════════════════
    proj-view.js — a aba "Projeção": saldo mês a mês, para onde você quiser
-   (6 meses, 12, 2 anos, 5 anos), com gráfico e tabela.
+   (6 meses, 12, 2 anos, 5 anos), com gráfico e tabela. Mais abaixo, as duas
+   telas da ficha "Investimentos" (só o admin): Internacional e Cofrinho 99Pay.
    ════════════════════════════════════════════════════════════════════════ */
 (function (App) {
   'use strict';
@@ -111,5 +112,190 @@
     if (lv) main.appendChild(h('p', { 'class': 'ajuda', style: 'padding:6px 16px 0', text: F.monthShort(lv.month) + ' parte do saldo que a 99Pay informou (dado de ' + F.whenShort(new Date(lv.live.asOf).toISOString()) + '): saldo lido + o que falta receber − o que falta pagar. Os meses seguintes partem desse saldo.' }));
   }
 
+  // ══ Investimentos: a segunda ficha do caderno (só o admin) ═══════════════════════════════════════════
+  // As duas telas só MOSTRAM o que a função leitura-pluggy guardou (App.pluggyInfo): nada aqui compra, vende ou move dinheiro.
+  // Os valores vêm em centavos da moeda de cada posição (a Avenue é em dólar) e nunca são convertidos nem somados entre moedas.
+  var MEUPLUGGY = 'https://meu.pluggy.ai/';
+  var TIPOS = { EQUITY: 'Ação', ETF: 'ETF', MUTUAL_FUND: 'Fundo', FIXED_INCOME: 'Renda fixa', COE: 'COE', SECURITY: 'Título', OTHER: 'Outro' };
+  function tipoTxt(t) { return Object.prototype.hasOwnProperty.call(TIPOS, t) ? TIPOS[t] : t; }
+
+  // Porta de entrada comum: se ainda não dá para mostrar valores (carregando, sem internet, banco sem as tabelas), mostra isso e devolve true.
+  function invPorta(main) {
+    var P = App.pluggyState();
+    if (P && P.installed === true) return false;
+    if (P && P.installed === false) {
+      main.appendChild(h('div', { 'class': 'aviso info' }, h('b', { text: 'Falta ligar a leitura no banco. ' }), App.pluggyText('banco_sem_migracao')));
+      return true;
+    }
+    if (App.state.offline) main.appendChild(h('div', { 'class': 'vazio' }, h('p', { text: 'Sem internet agora. Os investimentos aparecem quando a conexão voltar.' })));
+    else if (P && !P.opening) {   // a conferência terminou sem conseguir ler o banco
+      main.appendChild(h('div', { 'class': 'vazio' }, h('p', { text: 'Não consegui abrir os investimentos agora.' }),
+        h('p', null, h('button', { 'class': 'btn primario', type: 'button', text: 'Tentar de novo', on: { click: function () { App.pluggyReload(); } } }))));
+    } else main.appendChild(h('div', { 'class': 'carregando', role: 'status', text: 'Carregando…' }));
+    return true;
+  }
+  // "Dado de 03/12 09:22 (há 5 h)", a falha da última tentativa (o último valor bom continua na tela) e a situação do MeuPluggy.
+  function invStatus(corpo, area, sum, P, now) {
+    var lendo = !!P.loading[area];
+    if (sum.has) {
+      var quando = F.whenShort(sum.dataAt) + ' (' + F.agoText(sum.dataAt, now) + ')';
+      corpo.appendChild(sum.old
+        ? h('span', { 'class': 'estado low' }, d.statusIcon('low'), 'Desatualizado: dado de ' + quando)
+        : h('span', { 'class': 'estado ok' }, d.statusIcon('ok'), 'Dado de ' + quando));
+      corpo.appendChild(h('p', { 'class': 'ajuda', text: 'Lido ' + F.agoText(sum.savedAt, now) + ' (' + F.whenShort(sum.savedAt) + ')' }));
+    } else {
+      corpo.appendChild(h('p', { 'class': 'ajuda', text: lendo || sum.pending ? 'Lendo…'
+        : sum.bad ? 'O que está guardado não tem o formato esperado. Veja se o app e a função de leitura são da mesma versão.' : 'Ainda não li esta parte.' }));
+    }
+    var fail = P.err[area] || (sum.fail ? { text: App.pluggyText(sum.fail.code, 0, area), itemStatus: sum.fail.itemStatus } : null);
+    if (fail && !lendo) corpo.appendChild(h('div', { 'class': 'aviso' }, h('b', { text: 'A última leitura falhou. ' }), fail.text, sum.has ? ' Mostrando a última leitura boa.' : ''));
+    var hint = App.pluggyHint(fail ? fail.itemStatus : sum.itemStatus);
+    if (hint) corpo.appendChild(h('p', { 'class': 'ajuda', text: hint }));
+  }
+  function invBotoes(area, P) {
+    var lendo = !!P.loading[area], msg = P.msg[area];
+    return h('div', null,
+      h('div', { 'class': 'inv-botoes' },
+        h('button', { 'class': 'btn p', type: 'button', 'data-foco': 'ler', 'aria-disabled': lendo ? 'true' : null, on: { click: function () { App.pluggyRead(area, 'manual'); } } },
+          d.icon('refresh', 'p'), lendo ? 'Lendo…' : 'Ler agora'),
+        h('a', { 'class': 'btn p', href: MEUPLUGGY, target: '_blank', rel: 'noopener noreferrer' }, 'Abrir MeuPluggy', h('span', { 'class': 'sr', text: ' (abre no navegador)' }))),
+      h('p', { 'class': 'ajuda inv-status' + (!lendo && msg && msg.erro ? ' erro' : ''), role: 'status', text: lendo ? 'Lendo…' : (msg ? msg.text : '') }));
+  }
+  function invRodape(texto) { return h('p', { 'class': 'ajuda inv-rodape', text: texto }); }
+  // Soma por moeda (nunca entre moedas): "US$ 1.234,56" ou "US$ 10,00 + € 5,00".
+  function subtotal(lista) {
+    var por = {}, ordem = [];
+    lista.forEach(function (x) { if (!(x.moeda in por)) { por[x.moeda] = 0; ordem.push(x.moeda); } por[x.moeda] += x.saldo; });
+    return ordem.map(function (m) { return F.moneyIn(por[m], m); }).join(' + ');
+  }
+  // linhas: [{ nome, valor, neg?, meta: [texto | nó, ...] }]
+  function invLista(titulo, linhas, totalTxt) {
+    var ul = h('ul', { 'class': 'livro' });
+    linhas.forEach(function (l) {
+      var meta = (l.meta || []).filter(Boolean);
+      ul.appendChild(h('li', { 'class': 'inv-linha' },
+        h('span', { 'class': 'inv-nome' }, h('span', { 'class': 'nome-txt', text: l.nome }), meta.length ? h('span', { 'class': 'meta' }, meta) : null),
+        h('span', { 'class': 'inv-valor' + (l.neg ? ' neg-txt' : ''), text: F.nb(l.valor) })));
+    });
+    return h('section', { 'aria-label': titulo }, h('div', { 'class': 'secao' }, h('h2', { text: titulo }), totalTxt ? h('span', { 'class': 'total', text: F.nb(totalTxt) }) : null), ul);
+  }
+  function sep(nodes) {   // "a · b · c"
+    var out = [];
+    nodes.filter(Boolean).forEach(function (n, i) { if (i) out.push(' · '); out.push(typeof n === 'string' ? F.nb(n) : n); });
+    return out;
+  }
+
+  // ── Internacional (Avenue) ──────────────────────────────────────────────
+  function renderInternacional(main) {
+    if (invPorta(main)) return;
+    var P = App.pluggyState(), sum = App.pluggyInfo('internacional'), now = Date.now(), pl = sum.has ? sum.payload : null;
+    var corpo = h('div', { 'class': 'inv-corpo' });
+    invStatus(corpo, 'internacional', sum, P, now);
+    main.appendChild(corpo);
+    if (pl) {
+      if (!pl.contas.length && !pl.posicoes.length) main.appendChild(h('p', { 'class': 'vazio', text: 'A conexão da Avenue não trouxe nenhuma conta nem posição.' }));
+      if (pl.contas.length) {
+        main.appendChild(invLista('Conta (dinheiro)', pl.contas.map(function (c) { return { nome: c.nome, valor: F.moneyIn(c.saldo, c.moeda), neg: c.saldo < 0 }; }), subtotal(pl.contas)));
+      }
+      if (pl.posicoes.length) {
+        var ps = pl.posicoes.slice().sort(function (a, b) { return b.saldo - a.saldo; });
+        main.appendChild(invLista('Posições', ps.map(function (p) {
+          return {
+            nome: p.nome, valor: F.moneyIn(p.saldo, p.moeda), neg: p.saldo < 0,
+            meta: sep([
+              tipoTxt(p.tipo),
+              p.qtd != null ? 'Qtd ' + F.numText(p.qtd) : null,
+              p.lucro != null ? h('span', { 'class': p.lucro < 0 ? 'neg-txt' : '', text: F.nb('Lucro ' + F.moneyIn(p.lucro, p.moeda, { sign: true })) }) : null
+            ])
+          };
+        }), subtotal(ps)));
+      }
+    }
+    main.appendChild(invBotoes('internacional', P));
+    main.appendChild(invRodape('Valores como o MeuPluggy informa, na moeda de cada posição (nada é convertido para reais). O app só lê: não compra, não vende e não move dinheiro.'));
+  }
+
+  // ── Cofrinho 99Pay: os pacotes e quanto entrou em cada mês ──────────────
+  function renderCofrinho(main) {
+    if (invPorta(main)) return;
+    var P = App.pluggyState(), sum = App.pluggyInfo('cofrinho'), now = Date.now(), pl = sum.has ? sum.payload : null, cur = F.currentMonth();
+    var corpo = h('div', { 'class': 'inv-corpo' });
+    invStatus(corpo, 'cofrinho', sum, P, now);
+    main.appendChild(corpo);
+    if (pl) {
+      if (!pl.pacotes.length) main.appendChild(h('p', { 'class': 'vazio', text: 'A conexão da 99Pay não trouxe nenhum pacote.' }));
+      else {
+        var comMov = pl.pacotes.filter(function (p) { return p.meses; });
+        main.appendChild(resumoMes(pl, comMov, cur));
+        main.appendChild(invLista('Pacotes', pl.pacotes.map(function (p) {
+          var m = p.meses ? (p.meses[cur] || { 'in': 0, out: 0 }) : null;
+          return {
+            nome: p.nome, valor: F.moneyIn(p.saldo, p.moeda), neg: p.saldo < 0,
+            meta: sep([
+              p.origem === 'reserva' ? 'Reserva da conta' : 'Investimento',
+              m ? 'Colocado em ' + F.monthAbbr(cur) + ': ' + F.moneyIn(m['in'], p.moeda) : (p.origem === 'reserva' ? 'sem movimentos' : 'movimentos não informados'),
+              m && m.out ? 'Retirado: ' + F.moneyIn(m.out, p.moeda) : null
+            ])
+          };
+        }), subtotal(pl.pacotes)));
+        var tab = tabelasMeses(comMov);
+        if (tab.length) tab.forEach(function (t) { main.appendChild(t); });
+      }
+    }
+    main.appendChild(invBotoes('cofrinho', P));
+    main.appendChild(invRodape('"Colocado" soma as aplicações e depósitos do mês; "Retirado", os resgates. Rendimentos e impostos não entram. O app só lê: não move dinheiro.'));
+  }
+  // O que entrou e saiu neste mês, somando os pacotes que informaram movimentos (por moeda).
+  function resumoMes(pl, comMov, cur) {
+    var box = h('section', { 'class': 'extrato', 'aria-label': 'Resumo de ' + F.monthLong(cur) });
+    if (!comMov.length) {
+      box.appendChild(h('p', { 'class': 'ajuda', text: 'O MeuPluggy só informou o saldo dos pacotes, sem os movimentos: por isso não dá para mostrar quanto você colocou em cada mês.' }));
+      return box;
+    }
+    var por = {}, ordem = [];
+    comMov.forEach(function (p) {
+      var m = p.meses[cur] || { 'in': 0, out: 0 };
+      if (!(p.moeda in por)) { por[p.moeda] = { 'in': 0, out: 0 }; ordem.push(p.moeda); }
+      por[p.moeda]['in'] += m['in']; por[p.moeda].out += m.out;
+    });
+    ordem.forEach(function (mo) {
+      box.appendChild(h('div', { 'class': 'ex-linha' }, h('span', { text: 'Colocado em ' + F.monthLong(cur) }), h('span', { 'class': 'v', text: F.nb(F.moneyIn(por[mo]['in'], mo)) })));
+      box.appendChild(h('div', { 'class': 'ex-linha' }, h('span', { text: 'Retirado' }), h('span', { 'class': 'v', text: F.nb(F.moneyIn(por[mo].out, mo)) })));
+    });
+    if (!pl.movOk || comMov.length < pl.pacotes.filter(function (p) { return p.origem === 'investimento'; }).length) {
+      box.appendChild(h('div', { 'class': 'aviso', style: 'margin:10px 0 0' }, h('b', { text: 'Pode estar incompleto. ' }), 'Os movimentos de algum pacote não vieram do MeuPluggy; o total acima soma só os que vieram.'));
+    }
+    return box;
+  }
+  // Mês a mês (do mais novo para o mais velho), uma tabela por moeda.
+  function tabelasMeses(comMov) {
+    var porMoeda = {}, ordem = [];
+    comMov.forEach(function (p) {
+      if (!(p.moeda in porMoeda)) { porMoeda[p.moeda] = {}; ordem.push(p.moeda); }
+      Object.keys(p.meses).forEach(function (mes) {
+        var o = porMoeda[p.moeda][mes] || (porMoeda[p.moeda][mes] = { 'in': 0, out: 0 });
+        o['in'] += p.meses[mes]['in']; o.out += p.meses[mes].out;
+      });
+    });
+    return ordem.map(function (mo) {
+      var meses = Object.keys(porMoeda[mo]).sort().reverse().slice(0, 12);
+      if (!meses.length) return null;
+      var tbody = h('tbody');
+      meses.forEach(function (mes) {
+        var o = porMoeda[mo][mes];
+        tbody.appendChild(h('tr', null,
+          h('td', null, h('div', { 'class': 'cel', text: F.monthShort(mes) })),
+          h('td', null, h('div', { 'class': 'cel', text: F.moneyIn(o['in'], mo, { bare: true }) })),
+          h('td', null, h('div', { 'class': 'cel', text: F.moneyIn(o.out, mo, { bare: true }) }))));
+      });
+      return h('table', { 'class': 'tabela' },
+        h('caption', { text: 'Mês a mês' + (ordem.length > 1 ? ' (' + mo + ')' : '') }),
+        h('thead', null, h('tr', null, h('th', { scope: 'col', text: 'Mês' }), h('th', { scope: 'col', text: 'Colocado' }), h('th', { scope: 'col', text: 'Retirado' }))),
+        tbody);
+    }).filter(Boolean);
+  }
+
   App.views.proj = { render: render };
+  App.views.internacional = { render: renderInternacional };
+  App.views.cofrinho = { render: renderCofrinho };
 })(window.App = window.App || {});
