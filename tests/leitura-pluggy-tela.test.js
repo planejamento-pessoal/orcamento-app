@@ -223,3 +223,13 @@ test('o sw.js e o config.js não citam o Pluggy (nada mudou neles)', () => {
   assert.ok(!/pluggy/i.test(read('docs', 'sw.js')));
   assert.ok(!/pluggy/i.test(read('docs', 'config.js')));
 });
+
+// 1.7.1: o cartão das faturas aparece no mês atual mesmo sem fatura nele quando há cartão lido sem item (a escolha do item só
+// existe dentro do cartão: sem isso o cartão sumia e a pessoa nunca conseguia ligar o cartão)
+test('month-view.js: cartão lido sem item faz o cartão de faturas aparecer no mês atual, com o botão "Escolher o item"', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const m = fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 'month-view.js'), 'utf8');
+  assert.match(m, /var semLigar = plan \? plan\.cards\.filter\(function \(c\) \{ return !c\.item && c\.lidas && soltos\.indexOf\(c\) < 0; \}\) : \[\];/);
+  assert.match(m, /mostra: rows\.length > 0 \|\| soltos\.length > 0 \|\| problema \|\| \(atual && semLigar\.length > 0\)/);
+  assert.match(m, /if \(m\.atual\) m\.semLigar\.forEach\(function \(c\) \{[\s\S]{0,700}linkSheet\(c\)[\s\S]{0,120}Escolher o item/);
+});

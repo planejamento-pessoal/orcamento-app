@@ -372,23 +372,28 @@ test('app.js: toda mudança na leitura (e todo carregamento de dados) passa por 
   assert.equal([...a.matchAll(/state\.data = null;/g)].length >= 5, true);
 });
 
-test('app.js: a versão é 1.7.0 e o saldo lido nunca vira parte da cópia do aparelho (cache.data)', () => {
+test('app.js: a versão é 1.7.1 e o saldo lido nunca vira parte da cópia do aparelho (cache.data)', () => {
   const a = read('docs', 'js', 'app.js');
-  assert.match(a, /App\.version = '1\.7\.0';/);
+  assert.match(a, /App\.version = '1\.7\.1';/);
   const cache = a.indexOf('state.data = cache.data');
   assert.ok(cache > 0, 'a cópia do aparelho só alimenta state.data na abertura');
 });
 
-test('month-view.js: a marca nova leva só uma hora provisória na tela; o banco é que carimba (o app nunca manda settled_at)', () => {
+test('month-view.js: a marca nova leva a hora do toque (banco carimba); só "Sim, já está no saldo" grava a hora da leitura', () => {
   const m = semComentarios(read('docs', 'js', 'month-view.js'));
-  assert.match(m, /settled_at: App\.data\.markTime\(data\)/);
-  assert.equal([...m.matchAll(/settled_at/g)].length, 1, 'month-view.js só cita settled_at ao montar a marca da tela');
+  assert.match(m, /settled_at: atIso \|\| App\.data\.markTime\(data\)/);
+  // a hora só vai ao banco quando a pessoa respondeu "Sim": é a hora da leitura (asOf), nunca a do toque
+  assert.match(m, /commitMark\(item, month, on, a === 'sim' \? new Date\(asOf\)\.toISOString\(\) : null\)/);
+  assert.match(m, /var asOf = on \? inclusaoAsOf\(item, month\) : null;/);
+  assert.match(m, /if \(!lv \|\| !E\.isLive\(idx, month\)/, 'só pergunta no mês da leitura da 99Pay');
+  assert.match(m, /Ainda não está/);
+  assert.match(m, /Sim, já está no saldo/);
   const d = semComentarios(read('docs', 'js', 'data.js'));
-  assert.match(d, /upsert\(\{ item_id: itemId, month: month \}, \{ onConflict: 'item_id,month', ignoreDuplicates: true \}\)/);
-  // o único lugar onde data.js fala em settled_at é a leitura (select) e o aviso de coluna que falta
-  const lugares = d.split('\n').filter((l) => /settled_at/.test(l));
-  assert.ok(lugares.every((l) => /item_id,month,settled_at|missingColumn|settled_at'\)|settledAt/.test(l)), lugares.join('\n'));
-  assert.ok(!/(insert|upsert|update)\([^)]*settled_at/.test(d), 'nenhuma gravação manda settled_at');
+  assert.match(d, /var row = \{ item_id: itemId, month: month \};\s*\n\s*if \(on && atIso\) row\.settled_at = atIso;/);
+  assert.match(d, /upsert\(row, \{ onConflict: 'item_id,month', ignoreDuplicates: true \}\)/);
+  assert.match(d, /missingColumn\(e, 'settled_at'\)/, 'banco sem a coluna: marca do jeito antigo');
+  // sem resposta "Sim" nenhuma gravação leva settled_at
+  assert.ok(!/(insert|update)\([^)]*settled_at/.test(d));
 });
 
 test('month-view.js: com v.live o resumo parte do saldo da 99Pay; sem ele o resumo é o de sempre', () => {

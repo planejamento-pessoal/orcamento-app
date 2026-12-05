@@ -404,13 +404,21 @@
 
   // Marca (on) ou desmarca um item como pago/recebido num mês ("AAAA-MM-01"). Devolve a promessa
   // crua da biblioteca (use .then(must) ou setSettled, que já devolve { ok, error }).
-  function markSettled(itemId, month, on) {
+  // atIso (opcional, só ao marcar): a hora da marca, quando a pessoa diz que o valor já estava no saldo lido da 99Pay (a marca
+  // fica na hora da leitura, não na do toque). Sem ela, quem grava a hora é o banco (agora).
+  function markSettled(itemId, month, on, atIso) {
+    var row = { item_id: itemId, month: month };
+    if (on && atIso) row.settled_at = atIso;
     return on
-      ? sb.from('budget_settled').upsert({ item_id: itemId, month: month }, { onConflict: 'item_id,month', ignoreDuplicates: true })
+      ? sb.from('budget_settled').upsert(row, { onConflict: 'item_id,month', ignoreDuplicates: true })
       : sb.from('budget_settled').delete().eq('item_id', itemId).eq('month', month);
   }
-  function setSettled(itemId, month, on) {
-    return markSettled(itemId, month, on).then(must).then(function () { return good(); }, fail);
+  function setSettled(itemId, month, on, atIso) {
+    return markSettled(itemId, month, on, atIso).then(must).then(function () { return good(); }, function (e) {
+      // banco sem a coluna da hora (03 não rodou): marca do jeito antigo, sem hora
+      if (atIso && missingColumn(e, 'settled_at')) return markSettled(itemId, month, on).then(must).then(function () { return good(); }, fail);
+      return fail(e);
+    });
   }
 
   function saveSettings(patch) {
