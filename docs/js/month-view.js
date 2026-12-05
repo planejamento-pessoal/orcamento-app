@@ -24,9 +24,9 @@
   function hasMark(data, itemId, month) {
     return (data.settled || []).some(function (s) { return s.item_id === itemId && String(s.month).slice(0, 7) === month; });
   }
-  function withMark(data, itemId, month, on) {
+  function withMark(data, itemId, month, on, atIso) {
     var rest = (data.settled || []).filter(function (s) { return !(s.item_id === itemId && String(s.month).slice(0, 7) === month); });
-    return Object.assign({}, data, { settled: on ? rest.concat([{ item_id: itemId, month: E.toDbDate(month), settled_at: App.data.markTime(data) }]) : rest });
+    return Object.assign({}, data, { settled: on ? rest.concat([{ item_id: itemId, month: E.toDbDate(month), settled_at: atIso || App.data.markTime(data) }]) : rest });
   }
 
   // Redesenha a tela logo depois do toque: dá tempo de a chavinha deslizar antes de a lista mudar.
@@ -41,24 +41,62 @@
 
   // Marca ou desmarca "pago/recebido". A tela muda na hora; se a internet falhar, volta ao que era e avisa.
   // Devolve false se já tem um pedido dessa linha em andamento (o toque é ignorado).
-  function toggle(item, month, on) {
+  // No mês da leitura da 99Pay, ao MARCAR, o app não sabe se o valor já está dentro do saldo lido (a pessoa pode ter recebido
+  // ou pago ANTES da leitura e só marcado depois): sem perguntar, o valor entraria duas vezes na sobra até a próxima leitura.
+  // Por isso pergunta (só nesse caso). "Sim" grava a marca na hora da leitura (conta como já estando no saldo); "Ainda não"
+  // grava como sempre (hora do toque). Fechar a pergunta não marca nada (revert desfaz a chavinha).
+  function inclusaoAsOf(item, month) {
+    var st = App.state;
+    if (!st.data || item.carry_over === true) return null;
+    var idx = App.index(), lv = E.liveOf(idx);
+    if (!lv || !E.isLive(idx, month) || typeof lv.asOf !== 'number' || !isFinite(lv.asOf)) return null;
+    if (E.amountAt(idx, item, E.mi(month)).cents === 0) return null;
+    return lv.asOf;
+  }
+  function perguntaInclusao(item, month, asOf) {
+    return new Promise(function (resolve) {
+      var done = false, rec, verbo = item.kind === 'entrada' ? 'recebeu' : 'pagou';
+      function fim(v) { if (done) return; done = true; resolve(v); if (rec) rec.close(); }
+      var nao = h('button', { 'class': 'btn', type: 'button', text: 'Ainda não está', on: { click: function () { fim('nao'); } } });
+      var sim = h('button', { 'class': 'btn primario', type: 'button', text: 'Sim, já está no saldo', on: { click: function () { fim('sim'); } } });
+      rec = d.openSheet({
+        title: 'O saldo da 99Pay já tem este valor?', focus: 'none', footer: [nao, sim],
+        body: h('p', { style: 'font-size:17px', text: F.nb(item.name + ': o saldo foi lido ' + F.whenShort(new Date(asOf).toISOString()) + '. Se você já ' + verbo + ' antes dessa hora, ele já está no saldo e o app não deve contar de novo. Se foi depois, toque em "Ainda não está".') }),
+        onClose: function () { if (!done) { done = true; resolve(null); } }
+      });
+    });
+  }
+  function toggle(item, month, on, revert) {
     var st = App.state, key = item.id + '|' + month;
     if (pending[key] || !st.data) return false;
+    var asOf = on ? inclusaoAsOf(item, month) : null;
+    if (asOf === null) { commitMark(item, month, on, null); return true; }
     pending[key] = true;
-    st.data = withMark(st.data, item.id, month, on);
+    perguntaInclusao(item, month, asOf).then(function (a) {
+      delete pending[key];
+      if (a === null) { if (revert) revert(); return; }
+      if (!st.user || !st.data) return;
+      commitMark(item, month, on, a === 'sim' ? new Date(asOf).toISOString() : null);
+    });
+    return true;
+  }
+  function commitMark(item, month, on, atIso) {
+    var st = App.state, key = item.id + '|' + month;
+    if (pending[key]) return;
+    pending[key] = true;
+    st.data = withMark(st.data, item.id, month, on, atIso);
     st.refocus = key; soon();
-    App.data.setSettled(item.id, E.toDbDate(month), on).then(function (r) {
+    App.data.setSettled(item.id, E.toDbDate(month), on, atIso).then(function (r) {
       delete pending[key];
       if (!st.user || !st.data) return;                                  // a pessoa saiu da conta enquanto isso
       if (!r.ok) {                                                       // desfaz só esta linha (outras podem estar em andamento)
         st.data = withMark(st.data, item.id, month, !on); st.refocus = key; soon();
         d.toast(r.error, 'erro');
       } else if (hasMark(st.data, item.id, month) !== on) {              // uma atualização antiga chegou no meio do caminho
-        st.data = withMark(st.data, item.id, month, on); soon();
+        st.data = withMark(st.data, item.id, month, on, atIso); soon();
       }
       App.data.patchCache(st.user.id, st.data);
     });
-    return true;
   }
 
   // ctx = { can: mostra a chavinha, cells: só mostra o "visto" (leitor), hide: esconde o que já foi marcado }
@@ -77,7 +115,7 @@
     if (ctx.can) {
       var sw = d.chave({
         label: (it.kind === 'entrada' ? 'Recebido: ' : 'Pago: ') + it.name, checked: line.settled, data: it.id + '|' + month,
-        onChange: function (on) { if (!toggle(it, month, on)) sw.set(!on); }
+        onChange: function (on) { if (!toggle(it, month, on, function () { sw.set(!on); })) sw.set(!on); }
       });
       cell = h('div', { 'class': 'baixa-cel' }, sw.el);
     } else if (ctx.cells) {
@@ -264,10 +302,13 @@
     var rows = plan ? plan.rows.filter(function (r) { return r.month === month; }) : [];
     var soltos = plan ? plan.cards.filter(function (c) { return !c.item && c.lidas && c.faturas.some(function (b) { return b.month === month; }); }) : [];
     var falhas = sum.has ? sum.payload.bancos.filter(function (b) { return !b.ok; }) : [];
+    // cartões lidos que ainda não têm item: sem a escolha (feita só aqui dentro) nunca entram faturas dele; por isso o cartão aparece
+    // no mês atual mesmo sem fatura caindo nele
+    var semLigar = plan ? plan.cards.filter(function (c) { return !c.item && c.lidas && soltos.indexOf(c) < 0; }) : [];
     var semLer = plan ? plan.cards.filter(function (c) { return !c.lidas; }) : [];
     var fail = S.err.faturas || (sum.fail ? { text: D.pluggyText(sum.fail.code, 0, 'faturas'), itemStatus: sum.fail.itemStatus } : null);
     var problema = atual && !!(fail || falhas.length || semLer.length || !sum.has);
-    return { S: S, sum: sum, plan: plan, rows: rows, soltos: soltos, falhas: falhas, semLer: semLer, fail: fail, atual: atual, mostra: rows.length > 0 || soltos.length > 0 || problema };
+    return { S: S, sum: sum, plan: plan, rows: rows, soltos: soltos, semLigar: semLigar, falhas: falhas, semLer: semLer, fail: fail, atual: atual, mostra: rows.length > 0 || soltos.length > 0 || problema || (atual && semLigar.length > 0) };
   }
   // Lança o valor da fatura no item, SÓ com o toque da pessoa. Troca de um valor que ela mesma lançou: pergunta antes.
   function launchBill(r) {
@@ -353,7 +394,12 @@
         h('div', { 'class': 'fat-nota' }, h('b', { text: cardLabel(c) }), F.nb(': ' + bs.map(function (b) { return F.money(b.total) + ' (vence ' + F.dayShort(b.venc) + ')'; }).join(' + ') + '. Não sei a qual item do seu orçamento esta fatura pertence.')),
         can ? h('button', { 'class': 'btn p', type: 'button', 'data-foco': 'ligar:' + c.key, on: { click: function () { linkSheet(c); } } }, 'Escolher o item') : null));
     });
-    if (!m.rows.length && !m.soltos.length && sum.has) body.appendChild(h('p', { 'class': 'ajuda', text: 'Nenhuma fatura dos cartões cai neste mês.' }));
+    if (m.atual) m.semLigar.forEach(function (c) {
+      body.appendChild(h('div', { 'class': 'fat-solto' },
+        h('div', { 'class': 'fat-nota' }, h('b', { text: cardLabel(c) }), F.nb(': ainda não sei a qual item do seu orçamento este cartão pertence. Escolha uma vez (fica só neste aparelho) para as faturas dele aparecerem nos meses.')),
+        can ? h('button', { 'class': 'btn p', type: 'button', 'data-foco': 'ligar:' + c.key, on: { click: function () { linkSheet(c); } } }, 'Escolher o item') : null));
+    });
+    if (!m.rows.length && !m.soltos.length && !(m.atual && m.semLigar.length) && sum.has) body.appendChild(h('p', { 'class': 'ajuda', text: 'Nenhuma fatura dos cartões cai neste mês.' }));
 
     body.appendChild(h('div', { 'class': 'inv-botoes' },
       h('button', { 'class': 'btn p', type: 'button', 'data-foco': 'ler', 'aria-disabled': lendo ? 'true' : null, on: { click: function () { App.pluggyRead('faturas', 'manual'); } } }, d.icon('refresh', 'p'), lendo ? 'Lendo…' : 'Ler agora'),
