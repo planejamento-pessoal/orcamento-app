@@ -1,0 +1,39 @@
+'use strict';
+// A consulta do chat ("quanto gastei em novembro?") usa o motor com o índice numérico do mês; antes passava texto e dava R$ 0,00.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const root = path.join(__dirname, '..', 'docs', 'js');
+const src = fs.readFileSync(path.join(root, 'account-view.js'), 'utf8');
+const E = require('../docs/js/engine.js');
+
+function carregar(data) {
+  const a = src.indexOf('  function responderQuery(q) {'), b = src.indexOf('  // Resumo agregado para a análise');
+  const idx = E.buildIndex(data);
+  const ctx = { E, App: { index: () => idx, state: { data } }, brl: (c) => 'R$ ' + (c / 100).toFixed(2), out: null };
+  vm.runInNewContext(src.slice(a, b) + '\nout = responderQuery;', ctx);
+  return ctx.out;
+}
+const item = (id, name, kind, extra) => Object.assign({ id, name, kind, active: true, recurring: false, start_month: null, end_month: null, due_day: null }, extra);
+const DATA = {
+  items: [item('luz', 'Luz', 'saida'), item('mer', 'Mercado', 'saida'), item('sal', 'Salário', 'entrada')],
+  rates: [], settled: [], settings: {},
+  entries: [
+    { item_id: 'luz', month: '2026-11-01', amount: 120 }, { item_id: 'mer', month: '2026-11-01', amount: 80.5 },
+    { item_id: 'luz', month: '2026-12-01', amount: 100 }, { item_id: 'sal', month: '2026-11-01', amount: 5000 },
+  ],
+};
+test('consulta soma as saídas do mês (e não dá zero)', () => {
+  const q = carregar(DATA);
+  assert.match(q({ tipo: 'saida', de: '2026-11', ate: '2026-11', agrupar: 'total' }), /R\$ 200\.50/);
+  assert.match(q({ tipo: 'saida', de: '2026-11', ate: '2026-12', agrupar: 'total' }), /R\$ 300\.50/);
+  assert.match(q({ tipo: 'entrada', de: '2026-11', ate: '2026-11', agrupar: 'total' }), /R\$ 5000\.00/);
+});
+test('consulta por item e por grupo', () => {
+  const q = carregar(DATA);
+  const r = q({ tipo: 'saida', de: '2026-11', ate: '2026-12', item: 'luz', agrupar: 'total' });
+  assert.match(r, /R\$ 220\.00/); assert.match(r, /Luz: R\$ 220\.00/); assert.ok(!/Mercado/.test(r));
+  assert.match(q({ tipo: 'saida', de: '2026-11', ate: '2026-11', agrupar: 'item' }), /Luz: R\$ 120\.00\nMercado: R\$ 80\.50/);
+});
