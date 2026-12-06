@@ -56,3 +56,12 @@ test('foto do chat: lida com createImageBitmap (a política img-src do app barra
   assert.match(f, /createImageBitmap\(file\)/);
   assert.ok(!/new Image\(\)|createObjectURL/.test(f));
 });
+
+test('"quanto sobra" (tipo ambos) = entradas menos saídas, nunca a soma dos dois', () => {
+  const q = carregar(DATA);
+  const r = q({ tipo: 'ambos', de: '2026-11', ate: '2026-11', agrupar: 'total' });
+  assert.match(r, /entradas R\$ 5000\.00, saídas R\$ 200\.50/);
+  assert.match(r, /Sobra R\$ 4799\.50/);
+  assert.ok(!/5200\.50/.test(r));
+  assert.match(q({ tipo: 'ambos', de: '2026-12', ate: '2026-12', agrupar: 'total' }), /Falta R\$ 100\.00/);
+});

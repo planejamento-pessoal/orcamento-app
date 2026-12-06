@@ -465,11 +465,11 @@
 
   // QUERY: o próprio motor do app soma (nenhum valor sai do aparelho).
   function responderQuery(q) {
-    var idx = App.index(), data = App.state.data, tot = 0, linhas = {}, m, i0 = E.mi(q.de), i1 = E.mi(q.ate);
+    var idx = App.index(), data = App.state.data, tot = 0, ent = 0, sai = 0, linhas = {}, m, i0 = E.mi(q.de), i1 = E.mi(q.ate);
     var skip = idx.carry || null;   // a conta corrente (sobra do mês anterior) não entra nas somas
     for (m = i0; m <= i1; m++) {
       var t = E.totalsAt(idx, m);
-      if (!q.item) tot += q.tipo === 'entrada' ? t.ent : q.tipo === 'ambos' ? t.ent + t.sai : t.sai;
+      if (!q.item) { ent += t.ent; sai += t.sai; tot += q.tipo === 'entrada' ? t.ent : t.sai; }
       data.items.forEach(function (it) {
         if (it === skip || (skip && it.id === skip.id)) return;
         if (q.tipo !== 'ambos' && (q.tipo === 'saida') !== (it.kind === 'saida')) return;
@@ -481,6 +481,11 @@
       });
     }
     var nomes = Object.keys(linhas).sort(function (a, b) { return linhas[b] - linhas[a]; });
+    // "ambos" = quanto sobra: entradas menos saídas do período (nunca a soma dos dois). Não conta o saldo que veio do mês anterior.
+    if (q.tipo === 'ambos' && !q.item) {
+      var sobra = ent - sai, per = mesBR(q.de) + (q.ate !== q.de ? ' a ' + mesBR(q.ate) : '');
+      return 'Em ' + per + ': entradas ' + brl(ent) + ', saídas ' + brl(sai) + '.\n' + (sobra < 0 ? 'Falta' : 'Sobra') + ' ' + brl(Math.abs(sobra)) + ' (entradas menos saídas, sem contar o saldo que veio do mês anterior).';
+    }
     var txt = 'Total de ' + mesBR(q.de) + (q.ate !== q.de ? ' a ' + mesBR(q.ate) : '') + ': ' + brl(tot) + '.';
     if (q.agrupar === 'item' || q.item) txt += '\n' + nomes.slice(0, 10).map(function (n) { return n + ': ' + brl(linhas[n]); }).join('\n');
     return txt;
