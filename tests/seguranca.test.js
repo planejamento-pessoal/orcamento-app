@@ -69,7 +69,12 @@ test('manifesto: sem backup, sem tráfego aberto, só as permissões necessária
   assert.ok(!/android:debuggable/.test(m), 'debuggable no manifesto');
   const perms = [...m.matchAll(/<uses-permission android:name="([^"]+)"/g)].map((x) => x[1]).sort();
   // USE_BIOMETRIC: só para a pergunta "é você?" da digital (o Android faz a pergunta; nenhuma digital chega ao app)
-  assert.deepEqual(perms, ['android.permission.ACCESS_NETWORK_STATE', 'android.permission.INTERNET', 'android.permission.USE_BIOMETRIC']);
+  assert.deepEqual(perms, [
+    'android.permission.ACCESS_COARSE_LOCATION', 'android.permission.ACCESS_FINE_LOCATION', 'android.permission.ACCESS_NETWORK_STATE',
+    'android.permission.CAMERA', 'android.permission.INTERNET', 'android.permission.POST_NOTIFICATIONS',
+    'android.permission.RECORD_AUDIO', 'android.permission.USE_BIOMETRIC']);
+  // câmera/localização/microfone/avisos: declaradas para o futuro; todas opcionais no aparelho (não escondem o app de ninguém)
+  assert.equal([...m.matchAll(/<uses-feature [^>]*android:required="false"/g)].length, 3);
   assert.equal([...m.matchAll(/android:exported="true"/g)].length, 1, 'só a tela principal pode ser exportada');
   assert.equal([...m.matchAll(/<(service|receiver|provider)\b/g)].length, 0, 'sem service/receiver/provider');
   assert.equal([...m.matchAll(/<intent-filter>/g)].length, 1, 'só o filtro de abrir pelo ícone (sem links externos que abram o app)');
@@ -143,4 +148,18 @@ test('sw.js: só cuida da abertura do app (nada de guardar dados nem respostas d
   const s = read('docs', 'sw.js');
   assert.match(s, /req\.mode !== 'navigate'/);
   assert.ok(!/supabase/i.test(s), 'o service worker não pode tocar no Supabase');
+});
+
+test('MainActivity: câmera, localização e microfone só para a página do app; foto sem provider nem arquivo aberto', () => {
+  const j = read('android', 'app', 'src', 'main', 'java', 'com', 'bruno', 'orcamento', 'MainActivity.java');
+  assert.match(j, /setWebChromeClient\(new Chrome\(\)\)/);
+  assert.match(j, /onShowFileChooser[\s\S]{0,300}isInternalUrl\(view\.getUrl\(\), START_URL\)/, 'seletor de fotos só na página do app');
+  const pr = /public void onPermissionRequest[\s\S]*?\n        \}/.exec(j)[0];
+  assert.match(pr, /isAppOrigin\(/);
+  assert.match(pr, /request\.deny\(\)/);
+  const gl = /public void onGeolocationPermissionsShowPrompt[\s\S]*?\n        \}/.exec(j)[0];
+  assert.match(gl, /!isAppOrigin\(origin\)[\s\S]{0,80}invoke\(origin, false, false\)/);
+  assert.ok(!/invoke\([^)]*true, true\)/.test(j), 'nunca guardar a escolha de localização para sempre');
+  assert.match(j, /setAllowFileAccess\(false\)/);
+  assert.ok(!/FileProvider|<provider/.test(j));
 });

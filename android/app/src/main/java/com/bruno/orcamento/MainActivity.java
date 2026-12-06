@@ -1,10 +1,13 @@
 package com.bruno.orcamento;
 
 import android.annotation.SuppressLint;
+import android.Manifest;
 import android.annotation.TargetApi;
 import android.app.Activity;
 import android.content.Context;
+import android.content.ContentValues;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.pm.ApplicationInfo;
 import android.content.res.Configuration;
 import android.hardware.biometrics.BiometricManager;
@@ -18,11 +21,16 @@ import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -39,6 +47,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Locale;
 
@@ -163,7 +172,7 @@ public class MainActivity extends Activity {
         s.setAllowContentAccess(false);
         s.setJavaScriptCanOpenWindowsAutomatically(false);
         s.setSupportMultipleWindows(false);
-        s.setGeolocationEnabled(false);
+        s.setGeolocationEnabled(true);          // só a página do app recebe (veja Chrome.onGeolocationPermissionsShowPrompt)
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         s.setSafeBrowsingEnabled(true);
         s.setSupportZoom(false);
@@ -179,6 +188,7 @@ public class MainActivity extends Activity {
         // até 5000 letras (a pessoa escolhe o destino), uma pergunta da digital e uma palavra fixa. Nada devolve dado do app.
         w.addJavascriptInterface(new Bridge(), "OrcAndroid");
         w.setWebViewClient(new Client());
+        w.setWebChromeClient(new Chrome());
     }
 
     // ── abrir a página ─────────────────────────────────────────────────────
@@ -302,6 +312,190 @@ public class MainActivity extends Activity {
             startActivity(new Intent(Intent.ACTION_VIEW, u));
         } catch (RuntimeException e) {
             // nenhum app para abrir esse tipo de link: ignora
+        }
+    }
+
+    // ── câmera, fotos, localização e microfone: só para a página do app ──
+
+    private static final int REQ_ARQUIVO = 71;
+    private static final int REQ_PERMISSAO = 72;
+    private static final int PEDIDO_CAMERA_ARQUIVO = 1;
+    private static final int PEDIDO_PAGINA = 2;
+    private static final int PEDIDO_LOCAL = 3;
+
+    private ValueCallback<Uri[]> arquivoCb;
+    private Uri fotoUri;
+    private WebChromeClient.FileChooserParams arquivoParams;
+    private PermissionRequest pedidoPagina;
+    private String[] pedidoPaginaPerms;
+    private GeolocationPermissions.Callback localCb;
+    private String localOrigem;
+
+    /** A origem (esquema + site) é a do app? Só ela pode pedir câmera, microfone ou localização. */
+    private boolean isAppOrigin(String origin) {
+        if (origin == null) return false;
+        Uri u = Uri.parse(origin);
+        return u.getScheme() != null && u.getHost() != null
+                && u.getScheme().equalsIgnoreCase(startUri.getScheme())
+                && u.getHost().equalsIgnoreCase(startUri.getHost());
+    }
+
+    private boolean tem(String perm) {
+        return checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void cancelarArquivo() {
+        if (arquivoCb != null) {
+            arquivoCb.onReceiveValue(null);
+            arquivoCb = null;
+        }
+        fotoUri = null;
+        arquivoParams = null;
+    }
+
+    private void abrirSeletorArquivo() {
+        WebChromeClient.FileChooserParams p = arquivoParams;
+        Intent galeria;
+        try {
+            galeria = p.createIntent();
+        } catch (RuntimeException e) {
+            cancelarArquivo();
+            return;
+        }
+        Intent chooser = Intent.createChooser(galeria, "Foto");
+        boolean imagem = false;
+        String[] tipos = p.getAcceptTypes();
+        if (tipos != null) for (String t : tipos) if (t != null && t.startsWith("image")) imagem = true;
+        if (imagem && Build.VERSION.SDK_INT >= 29 && tem(Manifest.permission.CAMERA)) {
+            try {
+                ContentValues v = new ContentValues();
+                v.put(MediaStore.Images.Media.DISPLAY_NAME, "orcamento_" + System.currentTimeMillis() + ".jpg");
+                v.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+                v.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Orcamento");
+                fotoUri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+                if (fotoUri != null) {
+                    Intent cam = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                    cam.putExtra(MediaStore.EXTRA_OUTPUT, fotoUri);
+                    cam.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[] { cam });
+                }
+            } catch (RuntimeException e) {
+                fotoUri = null;
+            }
+        }
+        try {
+            startActivityForResult(chooser, REQ_ARQUIVO);
+        } catch (RuntimeException e) {
+            cancelarArquivo();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_ARQUIVO || arquivoCb == null) return;
+        Uri[] r = null;
+        if (resultCode == RESULT_OK) {
+            if (data != null && (data.getData() != null || data.getClipData() != null)) {
+                r = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
+            } else if (fotoUri != null) {
+                r = new Uri[] { fotoUri };
+            }
+        }
+        if (r == null && fotoUri != null) {
+            try { getContentResolver().delete(fotoUri, null, null); } catch (RuntimeException e) { /* ignora */ }
+        }
+        arquivoCb.onReceiveValue(r);
+        arquivoCb = null;
+        fotoUri = null;
+        arquivoParams = null;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_PERMISSAO + PEDIDO_CAMERA_ARQUIVO) {
+            if (arquivoCb != null) abrirSeletorArquivo();   // sem a câmera liberada, abre só a galeria
+        } else if (requestCode == REQ_PERMISSAO + PEDIDO_PAGINA) {
+            if (pedidoPagina != null) {
+                ArrayList<String> ok = new ArrayList<String>();
+                for (String res : pedidoPagina.getResources()) {
+                    if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res) && tem(Manifest.permission.CAMERA)) ok.add(res);
+                    if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res) && tem(Manifest.permission.RECORD_AUDIO)) ok.add(res);
+                }
+                if (ok.isEmpty()) pedidoPagina.deny(); else pedidoPagina.grant(ok.toArray(new String[0]));
+                pedidoPagina = null;
+            }
+        } else if (requestCode == REQ_PERMISSAO + PEDIDO_LOCAL) {
+            if (localCb != null) {
+                boolean ok = tem(Manifest.permission.ACCESS_FINE_LOCATION) || tem(Manifest.permission.ACCESS_COARSE_LOCATION);
+                localCb.invoke(localOrigem, ok, false);
+                localCb = null;
+            }
+        }
+    }
+
+    private class Chrome extends WebChromeClient {
+        @Override
+        public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> cb, FileChooserParams params) {
+            // só a página do app pode abrir o seletor de fotos
+            if (!isInternalUrl(view.getUrl(), START_URL)) {
+                cb.onReceiveValue(null);
+                return true;
+            }
+            cancelarArquivo();
+            arquivoCb = cb;
+            arquivoParams = params;
+            boolean imagem = false;
+            String[] tipos = params.getAcceptTypes();
+            if (tipos != null) for (String t : tipos) if (t != null && t.startsWith("image")) imagem = true;
+            if (imagem && Build.VERSION.SDK_INT >= 29 && !tem(Manifest.permission.CAMERA)) {
+                requestPermissions(new String[] { Manifest.permission.CAMERA }, REQ_PERMISSAO + PEDIDO_CAMERA_ARQUIVO);
+            } else {
+                abrirSeletorArquivo();
+            }
+            return true;
+        }
+
+        @Override
+        public void onPermissionRequest(PermissionRequest request) {
+            if (!isAppOrigin(request.getOrigin() == null ? null : request.getOrigin().toString())) {
+                request.deny();
+                return;
+            }
+            ArrayList<String> faltam = new ArrayList<String>();
+            ArrayList<String> ok = new ArrayList<String>();
+            for (String res : request.getResources()) {
+                if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res)) {
+                    if (tem(Manifest.permission.CAMERA)) ok.add(res); else faltam.add(Manifest.permission.CAMERA);
+                } else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)) {
+                    if (tem(Manifest.permission.RECORD_AUDIO)) ok.add(res); else faltam.add(Manifest.permission.RECORD_AUDIO);
+                }
+            }
+            if (faltam.isEmpty()) {
+                if (ok.isEmpty()) request.deny(); else request.grant(ok.toArray(new String[0]));
+                return;
+            }
+            if (pedidoPagina != null) pedidoPagina.deny();
+            pedidoPagina = request;
+            requestPermissions(faltam.toArray(new String[0]), REQ_PERMISSAO + PEDIDO_PAGINA);
+        }
+
+        @Override
+        public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+            if (!isAppOrigin(origin)) {
+                callback.invoke(origin, false, false);
+                return;
+            }
+            if (tem(Manifest.permission.ACCESS_FINE_LOCATION) || tem(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+                callback.invoke(origin, true, false);
+                return;
+            }
+            if (localCb != null) localCb.invoke(localOrigem, false, false);
+            localCb = callback;
+            localOrigem = origin;
+            requestPermissions(new String[] { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION },
+                    REQ_PERMISSAO + PEDIDO_LOCAL);
         }
     }
 
