@@ -65,3 +65,14 @@ test('"quanto sobra" (tipo ambos) = entradas menos saídas, nunca a soma dos doi
   assert.ok(!/5200\.50/.test(r));
   assert.match(q({ tipo: 'ambos', de: '2026-12', ate: '2026-12', agrupar: 'total' }), /Falta R\$ 100\.00/);
 });
+
+test('balão flutuante: só admin/editor, abre o mesmo chat da Conta e usa um ícone que existe', () => {
+  const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8'), av = fs.readFileSync(path.join(root, 'account-view.js'), 'utf8');
+  const dom = fs.readFileSync(path.join(root, 'dom.js'), 'utf8'), css = fs.readFileSync(path.join(root, '..', 'app.css'), 'utf8');
+  const f = /function drawIaFab\(\) \{[\s\S]*?\n  \}/.exec(app)[0];
+  assert.match(f, /if \(!app \|\| !App\.can\(\)\) return;/);
+  assert.match(f, /App\.abrirChatIA/); assert.match(f, /d\.icon\('spark'\)/);
+  assert.match(dom, /\n    spark: \[/);
+  assert.match(av, /App\.abrirChatIA = abrirChat;/); assert.match(av, /on: \{ click: abrirChat \}/);
+  assert.match(css, /\.ia-balao \{[\s\S]*?position: fixed/); assert.match(css, /prefers-reduced-motion: reduce\) \{ \.ia-balao/);
+});
