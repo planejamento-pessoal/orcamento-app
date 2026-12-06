@@ -6,7 +6,7 @@
 (function (App) {
   'use strict';
   var d = App.dom, F = App.fmt, E = window.Engine, D = App.data, h = d.h;
-  App.version = '1.8.6';
+  App.version = '1.8.7';
   App.views = App.views || {};
 
   var state = App.state = {
@@ -119,6 +119,14 @@
     var inv = fichaOf(state.tab) === 'inv', t = document.getElementById('titulo'), b = document.getElementById('btn-refresh');
     if (t) t.textContent = inv ? 'Investimentos' : 'Orçamento';
     if (b) b.setAttribute('aria-label', inv ? 'Ler agora (atualizar esta tela)' : 'Atualizar dados');
+    drawIaFab();
+  }
+  // Balão flutuante que abre o chat com IA (só admin e editor). O chat em si fica em account-view.js (App.abrirChatIA).
+  function drawIaFab() {
+    var old = document.getElementById('ia-balao'), app = document.querySelector('.app');
+    if (old) old.parentNode.removeChild(old);
+    if (!app || !App.can()) return;
+    app.appendChild(h('button', { 'class': 'ia-balao', id: 'ia-balao', type: 'button', title: 'Chat com IA', 'aria-label': 'Abrir o chat com IA', on: { click: function () { if (App.abrirChatIA) App.abrirChatIA(); } } }, d.icon('spark')));
   }
   function refreshTop() {
     if (fichaOf(state.tab) === 'inv') {

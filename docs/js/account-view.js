@@ -555,10 +555,13 @@
     [aviso, sel, log, barra, cam].forEach(function (x) { raiz.appendChild(x); });
   }
 
+  function abrirChat() { var box = h('div', { 'class': 'ia' }); montarChat(box); d.openSheet({ title: 'Chat com IA', body: box, footer: [], focus: 'none' }); }
+  App.abrirChatIA = abrirChat;   // o balão flutuante (app.js) abre o mesmo chat
+
   function iaBloco() {
     return h('div', { 'class': 'bloco', style: 'padding-top:12px' },
       h('p', { 'class': 'ajuda', text: 'Escreva "luz 120 hoje", "escola 450 de jan a jun" ou "quanto gastei em novembro?". Também lê foto de comprovante.' }),
-      h('button', { 'class': 'btn', type: 'button', text: 'Abrir o chat', on: { click: function () { var box = h('div', { 'class': 'ia' }); montarChat(box); d.openSheet({ title: 'Chat com IA', body: box, footer: [], focus: 'none' }); } } }));
+      h('button', { 'class': 'btn', type: 'button', text: 'Abrir o chat', on: { click: abrirChat } }));
   }
 
   App.views.conta = { render: render };
