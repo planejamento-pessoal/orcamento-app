@@ -12,7 +12,7 @@ const E = require('../docs/js/engine.js');
 function carregar(data) {
   const a = src.indexOf('  function responderQuery(q) {'), b = src.indexOf('  // Resumo agregado para a análise');
   const idx = E.buildIndex(data);
-  const ctx = { E, App: { index: () => idx, state: { data } }, brl: (c) => 'R$ ' + (c / 100).toFixed(2), out: null };
+  const ctx = { E, App: { index: () => idx, state: { data } }, brl: (c) => 'R$ ' + (c / 100).toFixed(2), mesBR: (m) => m.slice(5, 7) + '/' + m.slice(0, 4), out: null };
   vm.runInNewContext(src.slice(a, b) + '\nout = responderQuery;', ctx);
   return ctx.out;
 }
@@ -36,4 +36,10 @@ test('consulta por item e por grupo', () => {
   const r = q({ tipo: 'saida', de: '2026-11', ate: '2026-12', item: 'luz', agrupar: 'total' });
   assert.match(r, /R\$ 220\.00/); assert.match(r, /Luz: R\$ 220\.00/); assert.ok(!/Mercado/.test(r));
   assert.match(q({ tipo: 'saida', de: '2026-11', ate: '2026-11', agrupar: 'item' }), /Luz: R\$ 120\.00\nMercado: R\$ 80\.50/);
+});
+test('datas do chat no formato brasileiro', () => {
+  const s = fs.readFileSync(path.join(root, 'account-view.js'), 'utf8');
+  assert.match(s, /function dataBR\(iso\) \{ return iso\.slice\(8, 10\) \+ '\/' \+ iso\.slice\(5, 7\) \+ '\/' \+ iso\.slice\(0, 4\); \}/);
+  assert.match(s, /'em ' \+ dataBR\(p\.data\)/); assert.match(s, /'Total de ' \+ mesBR\(q\.de\)/);
+  assert.equal(carregar(DATA)({ tipo: 'saida', de: '2026-11', ate: '2026-12', agrupar: 'total' }).slice(0, 26), 'Total de 11/2026 a 12/2026');
 });

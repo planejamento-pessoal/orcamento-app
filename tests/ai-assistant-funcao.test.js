@@ -101,3 +101,37 @@ f('lançamento que nenhuma IA entendeu não vira conversa solta; devolve só có
   assert.equal(j.ok, false); assert.equal(j.codigo, 'ia_indisponivel');
   assert.deepEqual(j.diag, ['groq:vazio', 'gemini:http_400', 'openrouter:invalido']);
 });
+
+f('lançamento não recebe histórico; análise só recebe pares pergunta/resposta (comandos não viram "gastos")', async () => {
+  const hist = [{ papel: 'eu', texto: 'luz 120 hoje' }, { papel: 'eu', texto: 'como estou?' }, { papel: 'ia', texto: 'Bem.' }, { papel: 'eu', texto: 'escola 450' }];
+  const a = await run({ mensagem: 'mercado 10 hoje', historico: hist }, { groq: oai({ intent: 'NAO_ENTENDI' }) });
+  assert.ok(!a.n.de('groq')[0].init.body.includes('luz 120'));
+  const b = await run({ mensagem: 'analise', historico: hist }, { gemini: gem('ok') });
+  const corpo = b.n.de('googleapis')[0].init.body;
+  assert.ok(corpo.includes('como estou?') && corpo.includes('Bem.') && !corpo.includes('luz 120') && !corpo.includes('escola 450'));
+});
+f('Gemini: modelo atual, sem temperature e com folga de tokens', async () => {
+  const { n } = await run({ mensagem: 'analise' }, { gemini: gem('ok') });
+  assert.ok(n.de('googleapis')[0].url.includes('gemini-3.6-flash'));
+  const c = JSON.parse(n.de('googleapis')[0].init.body).generationConfig; assert.equal(c.temperature, undefined); assert.ok(c.maxOutputTokens >= 3000);
+});
+
+f('mês sem ano já passado vira o próximo (dez/2026: "jan a jun" = 2027); com ano escrito ou "desde", fica como veio', async () => {
+  const o = { intent: 'ADD_RECURRING', descricao: 'Escola', valor: 450, tipo: 'despesa', inicio: '2026-01', fim: '2026-06' };
+  let r = F.normalizar(o, '2026-12-06', 'escola 450 de jan a jun'); assert.equal(r.inicio, '2027-01'); assert.equal(r.fim, '2027-06'); assert.equal(r.meses.length, 6);
+  assert.equal(F.normalizar(o, '2026-12-06', 'escola 450 de jan/2026 a jun/2026').inicio, '2026-01');
+  assert.equal(F.normalizar(o, '2026-12-06', 'aluguel 450 desde janeiro').inicio, '2026-01');
+  assert.equal(F.normalizar({ ...o, inicio: '2027-01', fim: '2027-06' }, '2026-12-06', 'escola 450 de jan a jun').inicio, '2027-01');
+});
+f('estouro de tempo vira o código "tempo" (diagnóstico)', async () => {
+  const trava = (init) => new Promise((_, rej) => init.signal.addEventListener('abort', () => rej(Object.assign(new Error('x'), { name: 'AbortError' }))));
+  const n = rede({ groq: trava, gemini: trava, or: trava });
+  const r = await F.handle(req({ mensagem: 'x 1 hoje' }), env(), { fetch: n.fetch, agora: () => AGORA, tempoMs: 20 });
+  const j = await r.json(); assert.equal(j.ok, false); assert.deepEqual(j.diag, ['groq:tempo', 'gemini:tempo', 'openrouter:tempo']);
+});
+
+f('503 (IA sobrecarregada) ganha uma segunda chance antes de passar para a próxima', async () => {
+  let n503 = 0;
+  const { j, n } = await run({ mensagem: 'x 5 hoje', provedor: 'gemini' }, { gemini: () => (n503++ ? gem({ intent: 'NAO_ENTENDI' }) : new Response('', { status: 503 })) });
+  assert.equal(j.provedor, 'gemini'); assert.equal(n.de('googleapis').length, 2); assert.equal(n.de('groq').length, 0);
+});

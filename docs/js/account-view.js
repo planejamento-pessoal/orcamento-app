@@ -442,6 +442,8 @@
 
   function el(t, c, x) { var e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; }
   function brl(c) { return F.money(c); }
+  function dataBR(iso) { return iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4); }   // 2026-12-06 -> 06/12/2026
+  function mesBR(m) { return m.slice(5, 7) + '/' + m.slice(0, 4); }                                      // 2027-01 -> 01/2027
 
   // Foto -> base64 menor (lado máx. 1280px, JPEG 0.8) para caber no limite e gastar menos da cota grátis.
   function lerFoto(file) {
@@ -476,7 +478,7 @@
       });
     }
     var nomes = Object.keys(linhas).sort(function (a, b) { return linhas[b] - linhas[a]; });
-    var txt = 'Total de ' + q.de + (q.ate !== q.de ? ' a ' + q.ate : '') + ': ' + brl(tot) + '.';
+    var txt = 'Total de ' + mesBR(q.de) + (q.ate !== q.de ? ' a ' + mesBR(q.ate) : '') + ': ' + brl(tot) + '.';
     if (q.agrupar === 'item' || q.item) txt += '\n' + nomes.slice(0, 10).map(function (n) { return n + ': ' + brl(linhas[n]); }).join('\n');
     return txt;
   }
@@ -517,7 +519,7 @@
 
     function cartao(p, prov) {
       var rec = p.intent === 'ADD_RECURRING', b = add('ia', (rec ? 'Repetir todo mês: ' : 'Lançar: ') + p.descricao + ' — ' + brl(p.centavos) + ' (' + (p.tipo === 'receita' ? 'entrada' : 'saída') + ') ' +
-        (rec ? 'de ' + p.inicio + (p.fim ? ' até ' + p.fim + ' (' + p.meses.length + ' meses)' : ' sem data final') : 'em ' + p.data));
+        (rec ? 'de ' + mesBR(p.inicio) + (p.fim ? ' até ' + mesBR(p.fim) + ' (' + p.meses.length + ' meses)' : ' sem data final') : 'em ' + dataBR(p.data)));
       var ok = el('button', 'ia-ok', 'Confirmar Lançamento'), no = el('button', 'ia-no', 'Cancelar');
       ok.onclick = function () { ok.disabled = no.disabled = true; gravar(p).then(function (r) { ok.remove(); no.remove(); b.appendChild(el('div', 'ia-selo', r && r.ok ? 'Gravado.' : 'Não gravou: ' + ((r && r.error) || 'erro'))); if (r && r.ok && App.render) App.render(true); }); };
       no.onclick = function () { ok.remove(); no.remove(); b.appendChild(el('div', 'ia-selo', 'Cancelado.')); };

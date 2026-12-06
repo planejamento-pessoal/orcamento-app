@@ -27,7 +27,7 @@ Roteamento: foto e análise → Gemini; comando rápido → Groq; escolha manual
 4. **No app (1.8.0):** aba **Conta → Assistente (IA) → Abrir o chat** (só admin/editor). O código mora em `docs/js/account-view.js` e `askAI` em `docs/js/data.js`; sem arquivo novo, para o APK instalado continuar abrindo sem internet. Enquanto a função não estiver publicada, o chat responde "O chat ainda não foi configurado".
 
 ## Modelos (podem mudar)
-Padrão: `openai/gpt-oss-20b` (Groq), `gemini-2.5-flash`, `openrouter/free`. Para trocar sem republicar: secrets `GROQ_MODEL`, `GEMINI_MODEL`, `OPENROUTER_MODEL`. Cotas grátis mudam; se uma IA ficar sem cota, o fallback cobre.
+Padrão: `openai/gpt-oss-20b` (Groq), `gemini-3.6-flash`, `openrouter/free`. Para trocar sem republicar: secrets `GROQ_MODEL`, `GEMINI_MODEL`, `OPENROUTER_MODEL`. Cotas grátis mudam; se uma IA ficar sem cota, o fallback cobre.
 
 ## Privacidade
 No plano grátis os provedores podem registrar e usar o que você envia. Por isso o app manda à IA só a frase, a foto (se você anexar) e, na análise, totais agregados.
