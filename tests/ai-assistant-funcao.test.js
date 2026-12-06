@@ -129,3 +129,9 @@ f('estouro de tempo vira o código "tempo" (diagnóstico)', async () => {
   const r = await F.handle(req({ mensagem: 'x 1 hoje' }), env(), { fetch: n.fetch, agora: () => AGORA, tempoMs: 20 });
   const j = await r.json(); assert.equal(j.ok, false); assert.deepEqual(j.diag, ['groq:tempo', 'gemini:tempo', 'openrouter:tempo']);
 });
+
+f('503 (IA sobrecarregada) ganha uma segunda chance antes de passar para a próxima', async () => {
+  let n503 = 0;
+  const { j, n } = await run({ mensagem: 'x 5 hoje', provedor: 'gemini' }, { gemini: () => (n503++ ? gem({ intent: 'NAO_ENTENDI' }) : new Response('', { status: 503 })) });
+  assert.equal(j.provedor, 'gemini'); assert.equal(n.de('googleapis').length, 2); assert.equal(n.de('groq').length, 0);
+});

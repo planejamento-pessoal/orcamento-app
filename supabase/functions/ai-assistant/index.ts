@@ -250,7 +250,8 @@ export async function handle(req: Request, env: Env, deps: Deps = {}): Promise<R
   async function rodar(t: string, q: Pedido): Promise<{ prov: Prov; txt: string } | null> {
     for (const p of ordemProvedores(t, c.pref, tem)) {
       const modelo = (env.get(p.toUpperCase() + "_MODEL") ?? "").trim() || MODELOS[p];
-      const s = await chamar(p, (env.get(CHAVES[p]) ?? "").trim(), modelo, q, f, tempo);
+      let s = await chamar(p, (env.get(CHAVES[p]) ?? "").trim(), modelo, q, f, tempo);
+      if (!s.ok && s.codigo === "http_503") { await new Promise((r) => setTimeout(r, deps.tempoMs ? 1 : 700)); s = await chamar(p, (env.get(CHAVES[p]) ?? "").trim(), modelo, q, f, tempo); }   // 503 = IA sobrecarregada: uma segunda chance antes de passar para a próxima
       if (s.ok) {
         if (!q.json) return { prov: p, txt: s.texto };
         const n = normalizar(lerJson(s.texto), hoje, c.msg);
