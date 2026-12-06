@@ -91,3 +91,13 @@ f('utilidades: data, mês e ordem dos provedores', () => {
   assert.deepEqual(F.ordemProvedores('IMAGEM', 'groq', tem), ['gemini', 'openrouter']);
   assert.deepEqual(F.ordemProvedores('CHAT', 'groq', tem), ['groq', 'gemini', 'openrouter']);
 });
+
+f('Groq gpt-oss recebe limite folgado e raciocínio baixo (senão a resposta vem vazia)', async () => {
+  const { n } = await run({ mensagem: 'luz 10 hoje' }, { groq: oai({ intent: 'NAO_ENTENDI' }) });
+  const c = JSON.parse(n.de('groq')[0].init.body); assert.equal(c.reasoning_effort, 'low'); assert.ok(c.max_tokens >= 1500);
+});
+f('lançamento que nenhuma IA entendeu não vira conversa solta; devolve só códigos de diagnóstico', async () => {
+  const { j } = await run({ mensagem: 'luz 10 hoje' }, { groq: oai(''), gemini: new Response('', { status: 400 }), or: oai('texto solto') });
+  assert.equal(j.ok, false); assert.equal(j.codigo, 'ia_indisponivel');
+  assert.deepEqual(j.diag, ['groq:vazio', 'gemini:http_400', 'openrouter:invalido']);
+});

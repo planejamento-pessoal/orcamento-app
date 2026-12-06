@@ -157,8 +157,9 @@ async function chamar(p: Prov, chave: string, modelo: string, q: Pedido, f: NonN
       const usr: Json = q.imagem
         ? [{ type: "text", text: q.usuario }, { type: "image_url", image_url: { url: `data:${q.imagem.mime};base64,${q.imagem.b64}` } }]
         : q.usuario;
-      const corpo: Json = { model: modelo, temperature: q.json ? 0 : 0.4, max_tokens: q.maxTok, messages: [{ role: "system", content: q.sistema }, { role: "user", content: usr }] };
+      const corpo: Json = { model: modelo, temperature: q.json ? 0 : 0.4, max_tokens: Math.max(q.maxTok, 1500), messages: [{ role: "system", content: q.sistema }, { role: "user", content: usr }] };
       if (q.json && p === "groq") corpo.response_format = { type: "json_object" };
+      if (p === "groq" && /gpt-oss/i.test(modelo)) corpo.reasoning_effort = "low";   // modelo que "pensa": sem isso o raciocínio come o limite e a resposta vem vazia
       init = { method: "POST", signal: ctl.signal, headers: { "content-type": "application/json", authorization: "Bearer " + chave }, body: JSON.stringify(corpo) };
     }
     const r = await f(url, init);
@@ -254,15 +255,15 @@ export async function handle(req: Request, env: Env, deps: Deps = {}): Promise<R
       const r = await rodar(tarefa, q);
       if (r) {
         const dados = JSON.parse(r.txt);
-        if (dados.intent !== "CHAT") { console.log(JSON.stringify({ fn: FN, tarefa, prov: r.prov, intent: dados.intent })); return resp({ ok: true, provedor: r.prov, ...dados }, 200, cors); }
+        if (dados.intent !== "CHAT") { console.log(JSON.stringify({ fn: FN, tarefa, prov: r.prov, intent: dados.intent, t: tentadas })); return resp({ ok: true, provedor: r.prov, ...dados }, 200, cors); }
         tarefa = "CHAT";   // a IA rápida achou que é análise: passa para a de raciocínio
-      } else if (tarefa === "IMAGEM") { console.log(JSON.stringify({ fn: FN, tarefa, resultado: "ia_indisponivel", t: tentadas })); return resp({ ok: false, codigo: "ia_indisponivel" }, 200, cors); }
+      } else { console.log(JSON.stringify({ fn: FN, tarefa, resultado: "ia_indisponivel", t: tentadas })); return resp({ ok: false, codigo: "ia_indisponivel", diag: tentadas }, 200, cors); }   // lançamento/consulta que nenhuma IA entendeu: não vira conversa solta
     }
     const q: Pedido = { sistema: PROMPT_CHAT, usuario: (ctx ? "Contexto:\n" + ctx + "\n\n" : "") + (hist ? hist + "\n" : "") + "Pergunta: " + c.msg, json: false, maxTok: 600 };
     const r = await rodar("CHAT", q);
-    if (r) { console.log(JSON.stringify({ fn: FN, tarefa: "CHAT", prov: r.prov })); return resp({ ok: true, provedor: r.prov, intent: "CHAT", texto: r.txt.trim().slice(0, 4000) }, 200, cors); }
+    if (r) { console.log(JSON.stringify({ fn: FN, tarefa: "CHAT", prov: r.prov, t: tentadas })); return resp({ ok: true, provedor: r.prov, intent: "CHAT", texto: r.txt.trim().slice(0, 4000) }, 200, cors); }
     console.log(JSON.stringify({ fn: FN, resultado: "ia_indisponivel", t: tentadas }));
-    return resp({ ok: false, codigo: "ia_indisponivel" }, 200, cors);
+    return resp({ ok: false, codigo: "ia_indisponivel", diag: tentadas }, 200, cors);
   } catch {
     console.log(JSON.stringify({ fn: FN, resultado: "erro_interno" }));
     return resp({ ok: false, codigo: "erro_interno" }, 200, cors);
