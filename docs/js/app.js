@@ -6,7 +6,7 @@
 (function (App) {
   'use strict';
   var d = App.dom, F = App.fmt, E = window.Engine, D = App.data, h = d.h;
-  App.version = '1.8.9';
+  App.version = '1.9.0';
   App.views = App.views || {};
 
   var state = App.state = {
@@ -169,6 +169,7 @@
     App.go(state.lastTab[ficha] || (ficha === 'inv' ? 'internacional' : 'mes'));
   };
   App.render = function (keepScroll) {
+    avisosAtualizar();
     var main = document.getElementById('main');
     if (!main) return;
     var y = keepScroll ? window.scrollY : 0;
@@ -373,7 +374,47 @@
   };
 
   // Apaga deste aparelho a cópia do orçamento, do perfil e as escolhas das faturas (sair, ser bloqueado, sessão que caiu).
-  function wipeLocal(uid) { if (uid) { D.clearCache(uid); D.store.del(profileKey(uid)); D.store.del(D.faturaPrefsKey(uid)); } }
+  function wipeLocal(uid) { avisosEnviar([]); if (uid) { D.clearCache(uid); D.store.del(profileKey(uid)); D.store.del(D.faturaPrefsKey(uid)); } }
+
+  // ── avisos de vencimento (só no app Android) ───────────────────────────────────────────────────────
+  // Todo dia em que uma conta vence (e ainda não foi marcada como paga), às 8h, o celular mostra "Vence hoje: ...". Quem agenda é o
+  // APK (ponte OrcAndroid.agendarAvisos); aqui só se monta a lista dos próximos 3 meses, sem valores. Fora do APK nada acontece.
+  var avisoUltimo = null;
+  function avisosEnviar(lista) {
+    var o = window.OrcAndroid;
+    if (!o || typeof o.agendarAvisos !== 'function') return;
+    var j = JSON.stringify(lista);
+    if (j === avisoUltimo) return;
+    avisoUltimo = j;
+    try { o.agendarAvisos(j); } catch (e) { avisoUltimo = null; }
+  }
+  App.avisosLista = function (idx, agora) {
+    var cur = E.mi(F.currentMonth()), porDia = {}, ordem = [], k, i;
+    for (k = 0; k < 3; k++) {
+      var mm = E.ms(cur + k), ano = parseInt(mm.slice(0, 4), 10), mes = parseInt(mm.slice(5, 7), 10), ult = new Date(ano, mes, 0).getDate();
+      var linhas = E.monthView(idx, mm).saidas;
+      for (i = 0; i < linhas.length; i++) {
+        var l = linhas[i], dia = l.item.due_day;
+        if (l.settled || !(dia >= 1 && dia <= 31)) continue;
+        var quando = new Date(ano, mes - 1, Math.min(dia, ult), 8, 0, 0).getTime();
+        if (quando <= agora) continue;
+        var nome = String(l.item.name || '').replace(/[\u0000-\u001f<>]/g, ' ').trim().slice(0, 40);
+        if (!nome) continue;
+        if (!porDia[quando]) { porDia[quando] = []; ordem.push(quando); }
+        porDia[quando].push(nome);
+      }
+    }
+    ordem.sort(function (a, b) { return a - b; });
+    return ordem.map(function (q) {
+      var nomes = porDia[q], mostra = nomes.slice(0, 4).join(', ') + (nomes.length > 4 ? ' e mais ' + (nomes.length - 4) : '');
+      return { ms: q, texto: 'Vence hoje: ' + mostra + '. Não esqueça de pagar.' };
+    });
+  };
+  function avisosAtualizar() {
+    var o = window.OrcAndroid;
+    if (!o || typeof o.agendarAvisos !== 'function' || !state.data || !state.user) return;
+    try { avisosEnviar(App.avisosLista(App.index(), Date.now())); } catch (e) { /* aviso nunca atrapalha o app */ }
+  }
 
   // ── Pluggy: faturas dos cartões, Avenue e cofrinho da 99Pay (só admin) ─────────────────────────────
   // Estado só na memória (a única coisa guardada no aparelho são as escolhas das faturas, sem valor nenhum: D.faturaPrefs).

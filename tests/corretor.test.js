@@ -120,7 +120,7 @@ test('e-mail, senha e código do convite continuam sem corretor', () => {
 });
 
 test('só arquivos que já existiam (desde a 1.6.1): index.html, sw.js e a lista de arquivos ficam como estão', () => {
-  assert.match(read('docs', 'js', 'app.js'), /App\.version = '1\.(?:6\.[1-9]\d*|7\.\d+|8\.\d+)';/);   // 1.7.0 trouxe o fichário e o Pluggy, sem arquivo novo
+  assert.match(read('docs', 'js', 'app.js'), /App\.version = '1\.(?:6\.[1-9]\d*|7\.\d+|8\.\d+|9\.\d+)';/);   // 1.7.0 trouxe o fichário e o Pluggy, sem arquivo novo
   const idx = read('docs', 'index.html');
   assert.doesNotMatch(idx, /corretor|textInput/);          // o carregador não precisa saber disso
   assert.equal(fs.existsSync(path.join(root, 'docs', 'js', 'corretor.js')), false);

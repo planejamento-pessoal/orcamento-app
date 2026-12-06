@@ -72,12 +72,15 @@ test('manifesto: sem backup, sem tráfego aberto, só as permissões necessária
   assert.deepEqual(perms, [
     'android.permission.ACCESS_COARSE_LOCATION', 'android.permission.ACCESS_FINE_LOCATION', 'android.permission.ACCESS_NETWORK_STATE',
     'android.permission.CAMERA', 'android.permission.INTERNET', 'android.permission.POST_NOTIFICATIONS',
-    'android.permission.RECORD_AUDIO', 'android.permission.USE_BIOMETRIC']);
+    'android.permission.RECEIVE_BOOT_COMPLETED', 'android.permission.RECORD_AUDIO', 'android.permission.USE_BIOMETRIC']);
   // câmera/localização/microfone/avisos: declaradas para o futuro; todas opcionais no aparelho (não escondem o app de ninguém)
   assert.equal([...m.matchAll(/<uses-feature [^>]*android:required="false"/g)].length, 3);
   assert.equal([...m.matchAll(/android:exported="true"/g)].length, 1, 'só a tela principal pode ser exportada');
-  assert.equal([...m.matchAll(/<(service|receiver|provider)\b/g)].length, 0, 'sem service/receiver/provider');
-  assert.equal([...m.matchAll(/<intent-filter>/g)].length, 1, 'só o filtro de abrir pelo ícone (sem links externos que abram o app)');
+  assert.equal([...m.matchAll(/<(service|provider)\b/g)].length, 0, 'sem service/provider');
+  // um único receiver: os avisos de vencimento (não exportado; só ouve o "celular ligou" do próprio Android)
+  assert.equal([...m.matchAll(/<receiver\b/g)].length, 1, 'só o receiver dos avisos');
+  assert.match(m, /<receiver\s+android:name="\.AvisoReceiver"\s+android:exported="false">\s*<intent-filter>\s*<action android:name="android\.intent\.action\.BOOT_COMPLETED" \/>\s*<\/intent-filter>\s*<\/receiver>/);
+  assert.equal([...m.matchAll(/<intent-filter>/g)].length, 2, 'o filtro de abrir pelo ícone e o do receiver dos avisos (sem links externos que abram o app)');
   const rules = read('android', 'app', 'src', 'main', 'res', 'xml', 'data_extraction_rules.xml');
   for (const tag of ['cloud-backup', 'device-transfer']) assert.match(rules, new RegExp(`<${tag}>[\\s\\S]*<exclude domain="root"`), tag + ' deve excluir tudo');
 });
@@ -97,9 +100,9 @@ test('MainActivity: tela protegida, links travados, rede só para o app e o Supa
   assert.ok(!/setWebContentsDebuggingEnabled\(true\)/.test(j.replace(/FLAG_DEBUGGABLE[\s\S]{0,200}setWebContentsDebuggingEnabled\(true\)/, '')), 'depuração remota ligada fora do build de teste');
   assert.ok(!/addJavascriptInterface\([^)]*\)/.test(j.replace(/w\.addJavascriptInterface\(new Bridge\(\), "OrcAndroid"\)/, '')), 'só a ponte OrcAndroid pode ser exposta à página');
   // a ponte tem 3 métodos, todos com entrada simples: compartilhar um texto, "dá para pedir a digital?" e "peça a digital"
-  assert.equal([...j.matchAll(/@JavascriptInterface/g)].length, 3, 'a ponte deve ter 3 métodos');
+  assert.equal([...j.matchAll(/@JavascriptInterface/g)].length, 4, 'a ponte deve ter 4 métodos');
   const metodos = [...j.matchAll(/@JavascriptInterface\s+public\s+(\w+)\s+(\w+)\(([^)]*)\)/g)].map((m) => m[1] + ' ' + m[2] + '(' + m[3].replace(/final /, '').trim() + ')');
-  assert.deepEqual(metodos, ['String bioStatus()', 'void bioAsk(int modo)', 'void share(String text)']);
+  assert.deepEqual(metodos, ['String bioStatus()', 'void bioAsk(int modo)', 'void share(String text)', 'void agendarAvisos(String json)']);
   // a página só recebe de volta um NÚMERO escrito pelo app (nada do que ela mandou volta a ser executado)
   const retornos = [...j.matchAll(/evaluateJavascript\(([^;]*);/g)].map((m) => m[1]);
   assert.deepEqual(retornos, ['"window.App&&window.App.bio&&window.App.bio.nativeDone&&window.App.bio.nativeDone(" + codigo + ")", null)']);
