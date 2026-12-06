@@ -460,27 +460,35 @@
 
   // QUERY: o próprio motor do app soma (nenhum valor sai do aparelho).
   function responderQuery(q) {
-    var st = App.state, data = st.data, idx = App.index(), tot = 0, linhas = {}, m;
-    var ms = []; for (m = E.mi(q.de); m <= E.mi(q.ate); m++) ms.push(E.ms(m));
-    data.items.forEach(function (it) {
-      if (q.tipo !== 'ambos' && (q.tipo === 'saida') !== (it.kind === 'saida')) return;
-      if (q.item && it.name.toLowerCase().indexOf(q.item.toLowerCase()) < 0) return;
-      ms.forEach(function (mm) { var c = E.amountAt(idx, it, mm).cents; tot += c; linhas[it.name] = (linhas[it.name] || 0) + c; });
-    });
-    var nomes = Object.keys(linhas).filter(function (n) { return linhas[n]; }).sort(function (a, b) { return linhas[b] - linhas[a]; });
+    var idx = App.index(), data = App.state.data, tot = 0, linhas = {}, m, i0 = E.mi(q.de), i1 = E.mi(q.ate);
+    var skip = idx.carry || null;   // a conta corrente (sobra do mês anterior) não entra nas somas
+    for (m = i0; m <= i1; m++) {
+      var t = E.totalsAt(idx, m);
+      if (!q.item) tot += q.tipo === 'entrada' ? t.ent : q.tipo === 'ambos' ? t.ent + t.sai : t.sai;
+      data.items.forEach(function (it) {
+        if (it === skip || (skip && it.id === skip.id)) return;
+        if (q.tipo !== 'ambos' && (q.tipo === 'saida') !== (it.kind === 'saida')) return;
+        var c = E.amountAt(idx, it, m).cents;
+        if (!c) return;
+        if (q.item && it.name.toLowerCase().indexOf(q.item.toLowerCase()) < 0) return;
+        if (q.item) tot += c;
+        linhas[it.name] = (linhas[it.name] || 0) + c;
+      });
+    }
+    var nomes = Object.keys(linhas).sort(function (a, b) { return linhas[b] - linhas[a]; });
     var txt = 'Total de ' + q.de + (q.ate !== q.de ? ' a ' + q.ate : '') + ': ' + brl(tot) + '.';
-    if (q.agrupar === 'item') txt += '\n' + nomes.slice(0, 10).map(function (n) { return n + ': ' + brl(linhas[n]); }).join('\n');
+    if (q.agrupar === 'item' || q.item) txt += '\n' + nomes.slice(0, 10).map(function (n) { return n + ': ' + brl(linhas[n]); }).join('\n');
     return txt;
   }
 
   // Resumo agregado para a análise (CHAT): só totais por mês e por item dos próximos/últimos meses. Nada de nomes de pessoas ou contas.
   function contexto() {
-    var data = App.state.data, idx = App.index(), cur = E.mi(App.state.month), out = [];
+    var data = App.state.data, idx = App.index(), cur = E.mi(App.state.month), out = [], skip = idx.carry || null;
     for (var m = cur - 2; m <= cur + 2; m++) {
-      var s = 0, e = 0, top = [];
-      data.items.forEach(function (it) { var c = E.amountAt(idx, it, E.ms(m)).cents; if (!c) return; if (it.kind === 'saida') { s += c; top.push([it.name, c]); } else e += c; });
+      var t = E.totalsAt(idx, m), top = [];
+      data.items.forEach(function (it) { if (skip && it.id === skip.id) return; var c = E.amountAt(idx, it, m).cents; if (c && it.kind === 'saida') top.push([it.name, c]); });
       top.sort(function (a, b) { return b[1] - a[1]; });
-      out.push(E.ms(m) + ': entra ' + brl(e) + '; sai ' + brl(s) + '; maiores: ' + top.slice(0, 5).map(function (t) { return t[0] + ' ' + brl(t[1]); }).join(', '));
+      out.push(E.ms(m) + ': entra ' + brl(t.ent) + '; sai ' + brl(t.sai) + '; maiores: ' + top.slice(0, 5).map(function (x) { return x[0] + ' ' + brl(x[1]); }).join(', '));
     }
     return out.join('\n');
   }
