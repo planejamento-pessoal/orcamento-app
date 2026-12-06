@@ -1,0 +1,273 @@
+// =============================================================================
+// ai-assistant  ·  chat com IA gratuita (Groq, Gemini, OpenRouter) para o app Orçamento
+// =============================================================================
+// O que faz: recebe uma frase (ou a foto de um comprovante) e devolve JSON estruturado:
+//   QUERY          "quanto gastei em novembro?"      -> o APP calcula com o motor dele (nenhuma IA vê valores)
+//   ADD_SINGLE     "despesa de 120 de luz hoje"       -> proposta de lançamento (o app pede confirmação)
+//   ADD_RECURRING  "escola 450 de jan/2027 a jun/2027"-> proposta de item mensal (um item, início e fim)
+//   CHAT           "analise meus gastos e dê dicas"   -> texto; o app manda só um resumo (contexto) já agregado
+//
+// O que NUNCA faz
+//   - Não escreve no banco e não lê o banco (nada de service_role). Só confere o login: o banco diz o papel da pessoa
+//     (admin ou editor) pela função app_role(). Quem grava é o app, com o login da própria pessoa, depois do "Confirmar".
+//   - Não escreve texto, chaves nem valores nos logs: só provedor, tipo e código.
+//   - Resposta da IA nunca vira ação direta: tudo passa por validação rígida (tipos, limites, datas) antes de voltar.
+//
+// Roteamento (routeAIRequest = rotear): foto -> Gemini; análise/CHAT -> Gemini; comando rápido -> Groq. Escolha manual
+// ("Gemini" no seletor ou "Gemini, ..." no texto) vai primeiro. Se falhar ou der 429, tenta o próximo: Groq <-> Gemini -> OpenRouter.
+// Foto só vai para Gemini ou OpenRouter (o Groq do plano gratuito não lê imagem).
+//
+// Segredos (painel do Supabase > Edge Functions > Secrets; só VOCÊ digita)
+//   GROQ_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY   (basta ter uma)
+//   APP_ORIGIN   endereço do app (https://planejamento-pessoal.github.io)
+//   opcionais: GROQ_MODEL, GEMINI_MODEL, OPENROUTER_MODEL (para trocar o modelo sem republicar)
+// Publicar com "Verify JWT" DESLIGADO (quem confere o login é app_role()).
+// =============================================================================
+
+type Env = { get(nome: string): string | undefined };
+// deno-lint-ignore no-explicit-any
+type Json = any;
+type Deps = { fetch?: (url: string, init?: Json) => Promise<Response>; agora?: () => Date; tempoMs?: number };
+type Prov = "groq" | "gemini" | "openrouter";
+
+const FN = "ai-assistant";
+const MODELOS: Record<Prov, string> = { groq: "openai/gpt-oss-20b", gemini: "gemini-2.5-flash", openrouter: "openrouter/free" };
+const CHAVES: Record<Prov, string> = { groq: "GROQ_API_KEY", gemini: "GEMINI_API_KEY", openrouter: "OPENROUTER_API_KEY" };
+const MAX_MSG = 1500, MAX_CTX = 6000, MAX_IMG_B64 = 5_500_000, MAX_HIST = 6, MAX_MESES = 60, TEMPO_PADRAO = 25_000;
+const MIMES = ["image/jpeg", "image/png", "image/webp"];
+const LIM_JANELA_MS = 10 * 60_000, LIM_PEDIDOS = 30;
+const usos = new Map<string, number[]>();   // limite simples por pessoa (por instância; as cotas dos provedores são o limite de verdade)
+
+// ── utilidades puras (testadas) ──────────────────────────────────────────────
+const MES = /^(\d{4})-(0[1-9]|1[0-2])$/;
+export function mesValido(s: unknown): s is string { return typeof s === "string" && MES.test(s); }
+function mi(m: string): number { return parseInt(m.slice(0, 4), 10) * 12 + parseInt(m.slice(5, 7), 10) - 1; }
+function ms(n: number): string { const a = Math.floor(n / 12), m = (n % 12) + 1; return a + "-" + (m < 10 ? "0" : "") + m; }
+export function mesesEntre(de: string, ate: string): string[] {
+  const out: string[] = [];
+  for (let i = mi(de); i <= mi(ate); i++) out.push(ms(i));
+  return out;
+}
+export function dataValida(s: unknown): s is string {
+  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(s + "T00:00:00Z");
+  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+export function hojeSP(agora: Date): string {   // data de hoje em São Paulo (UTC-3, sem horário de verão desde 2019)
+  return new Date(agora.getTime() - 3 * 3600_000).toISOString().slice(0, 10);
+}
+function texto(v: unknown, max: number): string | null {
+  if (typeof v !== "string") return null;
+  // deno-lint-ignore no-control-regex
+  const t = v.replace(/[\u0000-\u001f\u007f<>]/g, " ").replace(/\s+/g, " ").trim();
+  return t && t.length <= max ? t : null;
+}
+function centavos(v: unknown): number | null {
+  const n = typeof v === "string" ? Number(v.replace(",", ".")) : v;
+  if (typeof n !== "number" || !isFinite(n) || n <= 0 || n > 10_000_000) return null;
+  return Math.round(n * 100);
+}
+const TIPOS_SAIDA = ["conta", "cartao", "outro"], TIPOS_ENTRADA = ["renda", "outro"];
+
+// Valida e limpa o que a IA devolveu. null = descartar e tentar a próxima IA.
+export function normalizar(o: Json, hoje: string): Json | null {
+  if (!o || typeof o !== "object") return null;
+  const intent = o.intent;
+  if (intent === "NAO_ENTENDI") return { intent };
+  if (intent === "QUERY") {
+    const kind = ["saida", "entrada", "ambos"].includes(o.tipo) ? o.tipo : "saida";
+    const de = mesValido(o.de) ? o.de : hoje.slice(0, 7), ate = mesValido(o.ate) ? o.ate : de;
+    if (mi(ate) < mi(de) || mi(ate) - mi(de) > 35) return null;
+    return { intent, tipo: kind, de, ate, item: texto(o.item, 60), agrupar: o.agrupar === "item" ? "item" : "total" };
+  }
+  if (intent === "ADD_SINGLE") {
+    const ent = o.tipo === "receita", nome = texto(o.descricao, 60), c = centavos(o.valor);
+    if (!nome || c === null || !dataValida(o.data)) return null;
+    const cat = String(o.categoria ?? "").toLowerCase();
+    return {
+      intent, descricao: nome, centavos: c, tipo: ent ? "receita" : "despesa", data: o.data,
+      item_tipo: (ent ? TIPOS_ENTRADA : TIPOS_SAIDA).includes(cat) ? cat : "outro", forma_pagamento: texto(o.forma_pagamento, 30),
+    };
+  }
+  if (intent === "ADD_RECURRING") {
+    const ent = o.tipo === "receita", nome = texto(o.descricao, 60), c = centavos(o.valor);
+    if (!nome || c === null || !mesValido(o.inicio)) return null;
+    const fim = mesValido(o.fim) ? o.fim : null;
+    if (fim !== null && (mi(fim) < mi(o.inicio) || mi(fim) - mi(o.inicio) + 1 > MAX_MESES)) return null;
+    const dia = Number.isInteger(o.dia_vencimento) && o.dia_vencimento >= 1 && o.dia_vencimento <= 31 ? o.dia_vencimento : null;
+    return {
+      intent, descricao: nome, centavos: c, tipo: ent ? "receita" : "despesa", inicio: o.inicio, fim, dia_vencimento: dia,
+      meses: fim ? mesesEntre(o.inicio, fim) : null,
+    };
+  }
+  if (intent === "CHAT") { const t = texto(o.texto, 4000); return t ? { intent, texto: t } : null; }
+  return null;
+}
+
+// Frase -> tipo de tarefa e provedor pedido. "Gemini, ..." no começo escolhe o Gemini e some da frase.
+export function classificar(msg: string, temImagem: boolean, escolha?: string) {
+  let m = msg.trim(), pref: Prov | null = escolha === "gemini" || escolha === "groq" ? escolha : null;
+  const mm = /^(gemini|groq)\s*[,:\-]\s*/i.exec(m);
+  if (mm) { pref = mm[1].toLowerCase() as Prov; m = m.slice(mm[0].length); }
+  const chat = /\b(analis|an[aá]lise|dica|compar|economiz|resum|relat[oó]rio|por que|porque|sugest|planej|tend[eê]ncia|onde (estou )?gast)/i.test(m);
+  const tarefa = temImagem ? "IMAGEM" : chat ? "CHAT" : "RAPIDO";
+  return { msg: m, pref, tarefa };
+}
+// A fila de IAs para a tarefa; só as que têm chave. Foto: nunca Groq.
+export function ordemProvedores(tarefa: string, pref: Prov | null, tem: (p: Prov) => boolean): Prov[] {
+  const base: Prov[] = tarefa === "RAPIDO" ? ["groq", "gemini", "openrouter"] : ["gemini", "openrouter", "groq"];
+  const fila = pref ? [pref, ...base.filter((p) => p !== pref)] : base;
+  return fila.filter((p) => tem(p) && !(tarefa === "IMAGEM" && p === "groq"));
+}
+export const rotear = ordemProvedores;   // nome do pedido original: routeAIRequest
+
+// ── prompts curtos (cada token conta) ────────────────────────────────────────
+function promptJson(hoje: string, imagem: boolean): string {
+  return `App de orçamento familiar. Hoje: ${hoje}. ${imagem ? "A imagem é um comprovante/nota: extraia UM lançamento. " : ""}Responda SÓ JSON, sem texto.
+Escolha "intent":
+QUERY {intent,tipo:"saida|entrada|ambos",de:"AAAA-MM",ate:"AAAA-MM",item?,agrupar?:"total|item"} (perguntas sobre quanto/total já lançado)
+ADD_SINGLE {intent,descricao,valor,tipo:"despesa|receita",categoria:"conta|cartao|renda|outro",data:"AAAA-MM-DD",forma_pagamento?} (um lançamento; "hoje"=${hoje})
+ADD_RECURRING {intent,descricao,valor,tipo,inicio:"AAAA-MM",fim:"AAAA-MM"|null,dia_vencimento?} (todo mês; "até dezembro"=dezembro do ano de início, ou do ano atual se sem início; sem fim=null)
+CHAT {intent,texto} (análises, dicas, comparações)
+NAO_ENTENDI {intent}
+valor em reais (número). Não invente dados ausentes: se faltar valor ou descrição, NAO_ENTENDI.`;
+}
+const PROMPT_CHAT = "Você é analista financeiro de um app de orçamento familiar. Responda em português, direto, até 180 palavras, usando SÓ os números do contexto (R$ por mês e item). Não invente valores; se faltar dado, diga. Sem markdown pesado.";
+
+// ── provedores ───────────────────────────────────────────────────────────────
+type Pedido = { sistema: string; usuario: string; json: boolean; imagem?: { mime: string; b64: string }; maxTok: number };
+type Saida = { ok: true; texto: string } | { ok: false; codigo: string; fallback: boolean };
+
+async function chamar(p: Prov, chave: string, modelo: string, q: Pedido, f: NonNullable<Deps["fetch"]>, tempo: number): Promise<Saida> {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), tempo);
+  try {
+    let url: string, init: Json;
+    if (p === "gemini") {
+      url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelo)}:generateContent`;
+      const partes: Json[] = [{ text: q.usuario }];
+      if (q.imagem) partes.push({ inlineData: { mimeType: q.imagem.mime, data: q.imagem.b64 } });
+      const gen: Json = { temperature: q.json ? 0 : 0.4, maxOutputTokens: q.maxTok };
+      if (q.json) { gen.responseMimeType = "application/json"; gen.thinkingConfig = { thinkingBudget: 0 }; }
+      init = {
+        method: "POST", signal: ctl.signal, headers: { "content-type": "application/json", "x-goog-api-key": chave },
+        body: JSON.stringify({ systemInstruction: { parts: [{ text: q.sistema }] }, contents: [{ role: "user", parts: partes }], generationConfig: gen }),
+      };
+    } else {
+      url = p === "groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://openrouter.ai/api/v1/chat/completions";
+      const usr: Json = q.imagem
+        ? [{ type: "text", text: q.usuario }, { type: "image_url", image_url: { url: `data:${q.imagem.mime};base64,${q.imagem.b64}` } }]
+        : q.usuario;
+      const corpo: Json = { model: modelo, temperature: q.json ? 0 : 0.4, max_tokens: q.maxTok, messages: [{ role: "system", content: q.sistema }, { role: "user", content: usr }] };
+      if (q.json && p === "groq") corpo.response_format = { type: "json_object" };
+      init = { method: "POST", signal: ctl.signal, headers: { "content-type": "application/json", authorization: "Bearer " + chave }, body: JSON.stringify(corpo) };
+    }
+    const r = await f(url, init);
+    if (!r.ok) return { ok: false, codigo: "http_" + r.status, fallback: true };   // 429, 5xx, chave ruim: tenta a próxima
+    const j: Json = await r.json();
+    const txt = p === "gemini" ? (j?.candidates?.[0]?.content?.parts ?? []).map((x: Json) => x?.text ?? "").join("") : j?.choices?.[0]?.message?.content;
+    return typeof txt === "string" && txt.trim() ? { ok: true, texto: txt } : { ok: false, codigo: "vazio", fallback: true };
+  } catch {
+    return { ok: false, codigo: "rede", fallback: true };
+  } finally { clearTimeout(t); }
+}
+export function lerJson(t: string): Json | null {
+  const s = t.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  try { return JSON.parse(s); } catch { /* tenta o primeiro objeto */ }
+  const a = s.indexOf("{"), b = s.lastIndexOf("}");
+  if (a >= 0 && b > a) { try { return JSON.parse(s.slice(a, b + 1)); } catch { return null; } }
+  return null;
+}
+
+// ── servidor ─────────────────────────────────────────────────────────────────
+function origemDe(s: string | undefined): string { try { const u = new URL(String(s ?? "")); return u.protocol === "https:" || u.protocol === "http:" ? u.origin : ""; } catch { return ""; } }
+function resp(corpo: Json, http: number, cors: Record<string, string>): Response {
+  return new Response(JSON.stringify(corpo), { status: http, headers: { "content-type": "application/json", "cache-control": "no-store", ...cors } });
+}
+
+export async function handle(req: Request, env: Env, deps: Deps = {}): Promise<Response> {
+  const f = deps.fetch ?? ((u: string, i?: Json) => fetch(u, i)), agora = deps.agora ? deps.agora() : new Date(), tempo = deps.tempoMs ?? TEMPO_PADRAO;
+  const app = origemDe(env.get("APP_ORIGIN")), orig = req.headers.get("origin");
+  const cors: Record<string, string> = app && orig === app
+    ? { "access-control-allow-origin": app, "access-control-allow-methods": "POST, OPTIONS", "access-control-allow-headers": "authorization, apikey, content-type, x-client-info", vary: "Origin" }
+    : {};
+  const sbUrl = origemDe(env.get("SUPABASE_URL"));
+  const tem = (p: Prov) => !!(env.get(CHAVES[p]) ?? "").trim();
+  if (!app || !sbUrl || !(["groq", "gemini", "openrouter"] as Prov[]).some(tem)) return resp({ ok: false, codigo: "funcao_nao_configurada" }, 503, cors);
+  if (req.method === "OPTIONS") return orig === app ? new Response(null, { status: 204, headers: cors }) : resp({ ok: false, codigo: "origem_invalida" }, 403, cors);
+  if (req.method !== "POST") return resp({ ok: false, codigo: "use_post" }, 405, cors);
+  if (orig && orig !== app) return resp({ ok: false, codigo: "origem_invalida" }, 403, cors);
+  const auth = (req.headers.get("authorization") ?? "").trim();
+  if (!/^Bearer [A-Za-z0-9._-]{20,4096}$/.test(auth)) return resp({ ok: false, codigo: "sem_login" }, 401, cors);
+  const apikey = (req.headers.get("apikey") ?? "").trim();
+
+  // 1) quem é a pessoa? O banco responde pelo login dela (só admin e editor usam a IA)
+  let papel: unknown = null;
+  try {
+    const r = await f(sbUrl + "/rest/v1/rpc/app_role", { method: "POST", headers: { authorization: auth, apikey, "content-type": "application/json" }, body: "{}" });
+    if (r.status === 401) return resp({ ok: false, codigo: "sem_login" }, 401, cors);
+    if (!r.ok) return resp({ ok: false, codigo: "banco_indisponivel" }, 200, cors);
+    papel = await r.json();
+  } catch { return resp({ ok: false, codigo: "banco_indisponivel" }, 200, cors); }
+  if (papel !== "admin" && papel !== "editor") return resp({ ok: false, codigo: "sem_permissao" }, 403, cors);
+
+  // 2) pedido
+  let b: Json;
+  try { b = await req.json(); } catch { return resp({ ok: false, codigo: "pedido_invalido" }, 400, cors); }
+  const msgBruta = typeof b?.mensagem === "string" ? b.mensagem : "";
+  const img = b?.imagem && typeof b.imagem === "object" ? b.imagem : null;
+  if (img && (!MIMES.includes(img.mime) || typeof img.base64 !== "string" || !/^[A-Za-z0-9+/=]+$/.test(img.base64))) return resp({ ok: false, codigo: "imagem_invalida" }, 400, cors);
+  if (img && img.base64.length > MAX_IMG_B64) return resp({ ok: false, codigo: "imagem_grande" }, 413, cors);
+  if (msgBruta.length > MAX_MSG || (!msgBruta.trim() && !img)) return resp({ ok: false, codigo: "pedido_invalido" }, 400, cors);
+
+  // 3) limite por pessoa (decodifica só o "sub" do login que o banco acabou de aceitar)
+  let quem = "?";
+  try { quem = String(JSON.parse(atob(auth.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).sub ?? "?"); } catch { /* segue */ }
+  const t0 = agora.getTime(), lista = (usos.get(quem) ?? []).filter((x) => t0 - x < LIM_JANELA_MS);
+  if (lista.length >= LIM_PEDIDOS) return resp({ ok: false, codigo: "limite_pedidos" }, 429, cors);
+  lista.push(t0); usos.set(quem, lista);
+  if (usos.size > 500) for (const k of usos.keys()) { if (k !== quem) { usos.delete(k); break; } }
+
+  // 4) rotear e chamar, com fallback
+  const hoje = hojeSP(agora), c = classificar(msgBruta || "comprovante", !!img, typeof b?.provedor === "string" ? b.provedor : undefined);
+  const hist = Array.isArray(b?.historico) ? b.historico.slice(-MAX_HIST).map((h: Json) => (h?.papel === "ia" ? "IA: " : "Pessoa: ") + (texto(h?.texto, 400) ?? "")).join("\n") : "";
+  const ctx = typeof b?.contexto === "string" ? b.contexto.slice(0, MAX_CTX) : "";
+  const imagem = img ? { mime: img.mime, b64: img.base64 } : undefined;
+  let tarefa = c.tarefa;
+  const tentadas: string[] = [];
+
+  async function rodar(t: string, q: Pedido): Promise<{ prov: Prov; txt: string } | null> {
+    for (const p of ordemProvedores(t, c.pref, tem)) {
+      const modelo = (env.get(p.toUpperCase() + "_MODEL") ?? "").trim() || MODELOS[p];
+      const s = await chamar(p, (env.get(CHAVES[p]) ?? "").trim(), modelo, q, f, tempo);
+      if (s.ok) {
+        if (!q.json) return { prov: p, txt: s.texto };
+        const n = normalizar(lerJson(s.texto), hoje);
+        if (n) return { prov: p, txt: JSON.stringify(n) };
+        tentadas.push(p + ":invalido");
+      } else tentadas.push(p + ":" + s.codigo);
+    }
+    return null;
+  }
+  try {
+    if (tarefa !== "CHAT") {
+      const q: Pedido = { sistema: promptJson(hoje, !!imagem), usuario: (hist ? hist + "\n" : "") + "Pedido: " + c.msg, json: true, imagem, maxTok: 400 };
+      const r = await rodar(tarefa, q);
+      if (r) {
+        const dados = JSON.parse(r.txt);
+        if (dados.intent !== "CHAT") { console.log(JSON.stringify({ fn: FN, tarefa, prov: r.prov, intent: dados.intent })); return resp({ ok: true, provedor: r.prov, ...dados }, 200, cors); }
+        tarefa = "CHAT";   // a IA rápida achou que é análise: passa para a de raciocínio
+      } else if (tarefa === "IMAGEM") { console.log(JSON.stringify({ fn: FN, tarefa, resultado: "ia_indisponivel", t: tentadas })); return resp({ ok: false, codigo: "ia_indisponivel" }, 200, cors); }
+    }
+    const q: Pedido = { sistema: PROMPT_CHAT, usuario: (ctx ? "Contexto:\n" + ctx + "\n\n" : "") + (hist ? hist + "\n" : "") + "Pergunta: " + c.msg, json: false, maxTok: 600 };
+    const r = await rodar("CHAT", q);
+    if (r) { console.log(JSON.stringify({ fn: FN, tarefa: "CHAT", prov: r.prov })); return resp({ ok: true, provedor: r.prov, intent: "CHAT", texto: r.txt.trim().slice(0, 4000) }, 200, cors); }
+    console.log(JSON.stringify({ fn: FN, resultado: "ia_indisponivel", t: tentadas }));
+    return resp({ ok: false, codigo: "ia_indisponivel" }, 200, cors);
+  } catch {
+    console.log(JSON.stringify({ fn: FN, resultado: "erro_interno" }));
+    return resp({ ok: false, codigo: "erro_interno" }, 200, cors);
+  }
+}
+
+const D = (globalThis as { Deno?: { serve: (h: (r: Request) => Promise<Response>) => unknown; env: Env } }).Deno;
+if (D && typeof D.serve === "function") D.serve((req: Request) => handle(req, { get: (n: string) => D.env.get(n) }));
