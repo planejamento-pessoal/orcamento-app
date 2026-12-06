@@ -33,7 +33,7 @@ type Prov = "groq" | "gemini" | "openrouter";
 const FN = "ai-assistant";
 const MODELOS: Record<Prov, string> = { groq: "openai/gpt-oss-20b", gemini: "gemini-3.6-flash", openrouter: "openrouter/free" };
 const CHAVES: Record<Prov, string> = { groq: "GROQ_API_KEY", gemini: "GEMINI_API_KEY", openrouter: "OPENROUTER_API_KEY" };
-const MAX_MSG = 1500, MAX_CTX = 6000, MAX_IMG_B64 = 5_500_000, MAX_HIST = 6, MAX_MESES = 60, TEMPO_PADRAO = 25_000;
+const MAX_MSG = 1500, MAX_CTX = 6000, MAX_IMG_B64 = 5_500_000, MAX_HIST = 6, MAX_MESES = 60, TEMPO_PADRAO = 40_000;
 const MIMES = ["image/jpeg", "image/png", "image/webp"];
 const LIM_JANELA_MS = 10 * 60_000, LIM_PEDIDOS = 30;
 const usos = new Map<string, number[]>();   // limite simples por pessoa (por instância; as cotas dos provedores são o limite de verdade)
@@ -70,7 +70,7 @@ function centavos(v: unknown): number | null {
 const TIPOS_SAIDA = ["conta", "cartao", "outro"], TIPOS_ENTRADA = ["renda", "outro"];
 
 // Valida e limpa o que a IA devolveu. null = descartar e tentar a próxima IA.
-export function normalizar(o: Json, hoje: string): Json | null {
+export function normalizar(o: Json, hoje: string, msg = ""): Json | null {
   if (!o || typeof o !== "object") return null;
   const intent = o.intent;
   if (intent === "NAO_ENTENDI") return { intent };
@@ -94,10 +94,17 @@ export function normalizar(o: Json, hoje: string): Json | null {
     if (!nome || c === null || !mesValido(o.inicio)) return null;
     const fim = mesValido(o.fim) ? o.fim : null;
     if (fim !== null && (mi(fim) < mi(o.inicio) || mi(fim) - mi(o.inicio) + 1 > MAX_MESES)) return null;
+    // Mês sem ano na frase ("de jan a jun" em dezembro) é o próximo que chega, não um já passado: a IA pequena erra isso, então corrigimos aqui.
+    let ini: string = o.inicio, fi: string | null = fim;
+    const atual = mi(hoje.slice(0, 7));
+    if (!/\b20\d\d\b/.test(msg) && !/desde|come[cç]ou|iniciou|j[aá] pago/i.test(msg) && mi(ini) < atual) {
+      const salto = Math.ceil((atual - mi(ini)) / 12) * 12;
+      ini = ms(mi(ini) + salto); if (fi) fi = ms(mi(fi) + salto);
+    }
     const dia = Number.isInteger(o.dia_vencimento) && o.dia_vencimento >= 1 && o.dia_vencimento <= 31 ? o.dia_vencimento : null;
     return {
-      intent, descricao: nome, centavos: c, tipo: ent ? "receita" : "despesa", inicio: o.inicio, fim, dia_vencimento: dia,
-      meses: fim ? mesesEntre(o.inicio, fim) : null,
+      intent, descricao: nome, centavos: c, tipo: ent ? "receita" : "despesa", inicio: ini, fim: fi, dia_vencimento: dia,
+      meses: fi ? mesesEntre(ini, fi) : null,
     };
   }
   if (intent === "CHAT") { const t = texto(o.texto, 4000); return t ? { intent, texto: t } : null; }
@@ -148,7 +155,7 @@ async function chamar(p: Prov, chave: string, modelo: string, q: Pedido, f: NonN
       if (q.imagem) partes.push({ inlineData: { mimeType: q.imagem.mime, data: q.imagem.b64 } });
       // Gemini 3.x: sem temperature (descontinuado) e com folga de tokens, porque o modelo pode "pensar" antes de responder
       const gen: Json = { maxOutputTokens: Math.max(q.maxTok, 3000) };
-      if (q.json) gen.responseMimeType = "application/json";
+      if (q.json) { gen.responseMimeType = "application/json"; gen.thinkingConfig = { thinkingLevel: "low" }; }
       init = {
         method: "POST", signal: ctl.signal, headers: { "content-type": "application/json", "x-goog-api-key": chave },
         body: JSON.stringify({ systemInstruction: { parts: [{ text: q.sistema }] }, contents: [{ role: "user", parts: partes }], generationConfig: gen }),
@@ -168,8 +175,8 @@ async function chamar(p: Prov, chave: string, modelo: string, q: Pedido, f: NonN
     const j: Json = await r.json();
     const txt = p === "gemini" ? (j?.candidates?.[0]?.content?.parts ?? []).map((x: Json) => x?.text ?? "").join("") : j?.choices?.[0]?.message?.content;
     return typeof txt === "string" && txt.trim() ? { ok: true, texto: txt } : { ok: false, codigo: "vazio", fallback: true };
-  } catch {
-    return { ok: false, codigo: "rede", fallback: true };
+  } catch (e) {
+    return { ok: false, codigo: (e as { name?: string })?.name === "AbortError" ? "tempo" : "rede", fallback: true };
   } finally { clearTimeout(t); }
 }
 export function lerJson(t: string): Json | null {
@@ -246,7 +253,7 @@ export async function handle(req: Request, env: Env, deps: Deps = {}): Promise<R
       const s = await chamar(p, (env.get(CHAVES[p]) ?? "").trim(), modelo, q, f, tempo);
       if (s.ok) {
         if (!q.json) return { prov: p, txt: s.texto };
-        const n = normalizar(lerJson(s.texto), hoje);
+        const n = normalizar(lerJson(s.texto), hoje, c.msg);
         if (n) return { prov: p, txt: JSON.stringify(n) };
         tentadas.push(p + ":invalido");
       } else tentadas.push(p + ":" + s.codigo);

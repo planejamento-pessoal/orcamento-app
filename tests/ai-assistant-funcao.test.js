@@ -115,3 +115,17 @@ f('Gemini: modelo atual, sem temperature e com folga de tokens', async () => {
   assert.ok(n.de('googleapis')[0].url.includes('gemini-3.6-flash'));
   const c = JSON.parse(n.de('googleapis')[0].init.body).generationConfig; assert.equal(c.temperature, undefined); assert.ok(c.maxOutputTokens >= 3000);
 });
+
+f('mês sem ano já passado vira o próximo (dez/2026: "jan a jun" = 2027); com ano escrito ou "desde", fica como veio', async () => {
+  const o = { intent: 'ADD_RECURRING', descricao: 'Escola', valor: 450, tipo: 'despesa', inicio: '2026-01', fim: '2026-06' };
+  let r = F.normalizar(o, '2026-12-06', 'escola 450 de jan a jun'); assert.equal(r.inicio, '2027-01'); assert.equal(r.fim, '2027-06'); assert.equal(r.meses.length, 6);
+  assert.equal(F.normalizar(o, '2026-12-06', 'escola 450 de jan/2026 a jun/2026').inicio, '2026-01');
+  assert.equal(F.normalizar(o, '2026-12-06', 'aluguel 450 desde janeiro').inicio, '2026-01');
+  assert.equal(F.normalizar({ ...o, inicio: '2027-01', fim: '2027-06' }, '2026-12-06', 'escola 450 de jan a jun').inicio, '2027-01');
+});
+f('estouro de tempo vira o código "tempo" (diagnóstico)', async () => {
+  const trava = (init) => new Promise((_, rej) => init.signal.addEventListener('abort', () => rej(Object.assign(new Error('x'), { name: 'AbortError' }))));
+  const n = rede({ groq: trava, gemini: trava, or: trava });
+  const r = await F.handle(req({ mensagem: 'x 1 hoje' }), env(), { fetch: n.fetch, agora: () => AGORA, tempoMs: 20 });
+  const j = await r.json(); assert.equal(j.ok, false); assert.deepEqual(j.diag, ['groq:tempo', 'gemini:tempo', 'openrouter:tempo']);
+});
