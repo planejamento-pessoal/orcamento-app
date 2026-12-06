@@ -447,16 +447,19 @@
 
   // Foto -> base64 menor (lado máx. 1280px, JPEG 0.8) para caber no limite e gastar menos da cota grátis.
   function lerFoto(file) {
-    return new Promise(function (ok, no) {
-      var img = new Image(), url = URL.createObjectURL(file);
-      img.onload = function () {
-        var k = Math.min(1, 1280 / Math.max(img.width, img.height)), c = document.createElement('canvas');
-        c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
-        ok({ mime: 'image/jpeg', base64: c.toDataURL('image/jpeg', 0.8).split(',')[1] });
-      };
-      img.onerror = function () { URL.revokeObjectURL(url); no(new Error('foto')); };
-      img.src = url;
+    // A política de segurança da página só deixa carregar imagens do próprio site (img-src 'self'), então uma <img> com
+    // blob: é barrada. createImageBitmap lê o arquivo direto, sem passar por essa regra.
+    function reduzir(src, w, h) {
+      var k = Math.min(1, 1280 / Math.max(w, h)), c = document.createElement('canvas');
+      c.width = Math.round(w * k); c.height = Math.round(h * k);
+      c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+      return { mime: 'image/jpeg', base64: c.toDataURL('image/jpeg', 0.8).split(',')[1] };
+    }
+    if (typeof createImageBitmap !== 'function') return Promise.reject(new Error('foto'));
+    return createImageBitmap(file).then(function (bm) {
+      var r = reduzir(bm, bm.width, bm.height);
+      if (bm.close) bm.close();
+      return r;
     });
   }
 

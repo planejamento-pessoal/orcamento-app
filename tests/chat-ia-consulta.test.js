@@ -48,3 +48,11 @@ test('depois de gravar, o chat recarrega do banco e abre o mês do lançamento (
   const s = fs.readFileSync(path.join(root, 'account-view.js'), 'utf8');
   assert.match(s, /if \(r && r\.ok\) App\.reload\(true\)\.then\(function \(\) \{ App\.go\('mes', \{ month: \(p\.data \|\| p\.inicio\)\.slice\(0, 7\) \}\); \}\);/);
 });
+
+test('foto do chat: lida com createImageBitmap (a política img-src do app barra <img> com blob:)', () => {
+  const fs = require('fs'), path = require('path');
+  const a = fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 'account-view.js'), 'utf8');
+  const f = /function lerFoto[\s\S]*?\n  \}\n/.exec(a)[0];
+  assert.match(f, /createImageBitmap\(file\)/);
+  assert.ok(!/new Image\(\)|createObjectURL/.test(f));
+});
