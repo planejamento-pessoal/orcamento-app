@@ -10,7 +10,7 @@ const src = fs.readFileSync(path.join(root, 'account-view.js'), 'utf8');
 const E = require('../docs/js/engine.js');
 
 function carregar(data) {
-  const a = src.indexOf('  function responderQuery(q) {'), b = src.indexOf('  // Resumo agregado para a análise');
+  const a = src.indexOf('  function responderQuery(q, msg) {'), b = src.indexOf('  // Resumo agregado para a análise');
   const idx = E.buildIndex(data);
   const ctx = { E, App: { index: () => idx, state: { data } }, brl: (c) => 'R$ ' + (c / 100).toFixed(2), mesBR: (m) => m.slice(5, 7) + '/' + m.slice(0, 4), out: null };
   vm.runInNewContext(src.slice(a, b) + '\nout = responderQuery;', ctx);
@@ -75,4 +75,15 @@ test('balão flutuante: só admin/editor, abre o mesmo chat da Conta e usa um í
   assert.match(dom, /\n    chatia: \[/);
   assert.match(av, /App\.abrirChatIA = abrirChat;/); assert.match(av, /on: \{ click: abrirChat \}/);
   assert.match(css, /\.ia-balao \{[\s\S]*?position: fixed/); assert.ok(!/gradient|animation/.test(/\.ia-balao \{[\s\S]*?\n\}/.exec(css)[0]));
+});
+
+test('"qual a maior e a menor conta" devolve a lista por item com maior e menor, mesmo que a IA mande só o total', () => {
+  const q = carregar(DATA);
+  const r = q({ tipo: 'saida', de: '2026-11', ate: '2026-11', agrupar: 'total' }, 'qual conta tem o maior valor e qual o menor?');
+  assert.match(r, /Maior: Luz \(R\$ 120\.00\)/); assert.match(r, /Menor: Mercado \(R\$ 80\.50\)/);
+  assert.match(r, /Luz: R\$ 120\.00\nMercado: R\$ 80\.50/);
+  assert.ok(!/Maior:/.test(q({ tipo: 'saida', de: '2026-11', ate: '2026-11', agrupar: 'total' }, 'quanto gastei em novembro')));
+  const a = fs.readFileSync(path.join(root, 'account-view.js'), 'utf8');
+  assert.match(a, /sugest\|maior\|menor\|mais cara/);   // a pergunta de maior/menor leva a lista de contas à IA
+  assert.match(a, /responderQuery\(r, m\)/);
 });

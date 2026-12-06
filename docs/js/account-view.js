@@ -464,7 +464,10 @@
   }
 
   // QUERY: o próprio motor do app soma (nenhum valor sai do aparelho).
-  function responderQuery(q) {
+  function responderQuery(q, msg) {
+    // "qual é a maior / a menor conta?": a pessoa quer a lista por item, não só o total (a IA às vezes devolve só o total)
+    var rank = /maior|menor|mais cara|mais caro|mais barat|ranking|quais|qual conta/i.test(msg || '');
+    if (rank && !q.item) { q = Object.assign({}, q, { agrupar: 'item', tipo: q.tipo === 'ambos' ? 'saida' : q.tipo }); }
     var idx = App.index(), data = App.state.data, tot = 0, ent = 0, sai = 0, linhas = {}, m, i0 = E.mi(q.de), i1 = E.mi(q.ate);
     var skip = idx.carry || null;   // a conta corrente (sobra do mês anterior) não entra nas somas
     for (m = i0; m <= i1; m++) {
@@ -487,6 +490,7 @@
       return 'Em ' + per + ': entradas ' + brl(ent) + ', saídas ' + brl(sai) + '.\n' + (sobra < 0 ? 'Falta' : 'Sobra') + ' ' + brl(Math.abs(sobra)) + ' (entradas menos saídas, sem contar o saldo que veio do mês anterior).';
     }
     var txt = 'Total de ' + mesBR(q.de) + (q.ate !== q.de ? ' a ' + mesBR(q.ate) : '') + ': ' + brl(tot) + '.';
+    if (rank && !q.item && nomes.length) txt += '\nMaior: ' + nomes[0] + ' (' + brl(linhas[nomes[0]]) + ')\nMenor: ' + nomes[nomes.length - 1] + ' (' + brl(linhas[nomes[nomes.length - 1]]) + ')';
     if (q.agrupar === 'item' || q.item) txt += '\n' + nomes.slice(0, 10).map(function (n) { return n + ': ' + brl(linhas[n]); }).join('\n');
     return txt;
   }
@@ -498,7 +502,7 @@
       var t = E.totalsAt(idx, m), top = [];
       data.items.forEach(function (it) { if (skip && it.id === skip.id) return; var c = E.amountAt(idx, it, m).cents; if (c && it.kind === 'saida') top.push([it.name, c]); });
       top.sort(function (a, b) { return b[1] - a[1]; });
-      out.push(E.ms(m) + ': entra ' + brl(t.ent) + '; sai ' + brl(t.sai) + '; maiores: ' + top.slice(0, 5).map(function (x) { return x[0] + ' ' + brl(x[1]); }).join(', '));
+      out.push(E.ms(m) + ': entra ' + brl(t.ent) + '; sai ' + brl(t.sai) + '; contas (da maior para a menor): ' + top.slice(0, 40).map(function (x) { return x[0] + ' ' + brl(x[1]); }).join(', '));
     }
     return out.join('\n');
   }
@@ -537,20 +541,20 @@
     function enviar() {
       var m = txt.value.trim(); if (!m && !foto) return;
       add('eu', m || '(foto)'); txt.value = ''; env.disabled = true;
-      var corpo = { mensagem: m, provedor: sel.value === 'auto' ? undefined : sel.value, historico: hist.slice(-6), contexto: /analis|dica|compar|economiz|resum|por que|sugest/i.test(m) ? contexto() : undefined, imagem: foto || undefined };
+      var corpo = { mensagem: m, provedor: sel.value === 'auto' ? undefined : sel.value, historico: hist.slice(-6), contexto: /analis|dica|compar|economiz|resum|por que|sugest|maior|menor|mais cara|mais caro|mais barat|qual conta|quais/i.test(m) ? contexto() : undefined, imagem: foto || undefined };
       foto = null; btnCam.textContent = '📷'; hist.push({ papel: 'eu', texto: m });
       D.askAI(corpo).then(function (r) {
         env.disabled = false;
         if (!r || !r.ok) return add('ia', ERROS[r && r.codigo] || 'Não consegui responder agora.');
         var b;
-        if (r.intent === 'QUERY') { b = add('ia', responderQuery(r)); selo(b, r.provedor); }
+        if (r.intent === 'QUERY') { b = add('ia', responderQuery(r, m)); selo(b, r.provedor); }
         else if (r.intent === 'CHAT') { b = add('ia', r.texto); selo(b, r.provedor); hist.push({ papel: 'ia', texto: r.texto.slice(0, 300) }); }
         else if (r.intent === 'ADD_SINGLE' || r.intent === 'ADD_RECURRING') cartao(r, r.provedor);
         else add('ia', 'Não entendi. Diga o que, quanto e quando (ex.: "mercado 89,90 ontem").');
       });
     }
     env.onclick = enviar; txt.onkeydown = function (e) { if (e.key === 'Enter') enviar(); };
-    var aviso = el('div', 'ia-aviso', 'As IAs gratuitas podem guardar o que você enviar. A análise recebe só totais por mês e item; fotos vão inteiras. Nada é gravado sem o seu "Confirmar".');
+    var aviso = el('div', 'ia-aviso', 'As IAs gratuitas podem guardar o que você enviar. A análise recebe os totais por mês e a lista de contas com valores; fotos vão inteiras. Nada é gravado sem o seu "Confirmar".');
     var barra = el('div', 'ia-barra'); [btnCam, txt, env].forEach(function (x) { barra.appendChild(x); });
     [aviso, sel, log, barra, cam].forEach(function (x) { raiz.appendChild(x); });
   }
