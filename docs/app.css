@@ -587,19 +587,15 @@ html.trava-escondida #app, html.trava-escondida .sheet, html.trava-escondida .sc
 }
 
 /* chat com IA (aba Conta) */
-/* balão flutuante do chat com IA */
+/* balão flutuante do chat com IA: azul liso do app, sem brilho */
 .ia-balao {
   position: fixed; right: 14px; bottom: calc(92px + var(--safe-b)); z-index: 7;
-  width: 56px; height: 56px; padding: 0; display: flex; align-items: center; justify-content: center;
-  color: #fff; border: 0; border-radius: 50%;
-  background: linear-gradient(135deg, #7c4dff 0%, #2979ff 55%, #00d4ff 100%);
-  box-shadow: 0 4px 14px rgba(41, 121, 255, .45), 0 0 0 3px rgba(124, 77, 255, .18);
-  animation: ia-brilho 3.2s ease-in-out infinite;
+  width: 52px; height: 52px; padding: 0; display: flex; align-items: center; justify-content: center;
+  color: var(--sobre-azul); background: var(--azul); border: 0; border-radius: 50%;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .2);
 }
-.ia-balao .icone { width: 28px; height: 28px; stroke-width: 1.8; fill: rgba(255, 255, 255, .25); }
+.ia-balao .icone { width: 28px; height: 28px; stroke-width: 1.8; }
 .ia-balao:active { transform: scale(.94); }
-@keyframes ia-brilho { 0%, 100% { box-shadow: 0 4px 14px rgba(41, 121, 255, .45), 0 0 0 3px rgba(124, 77, 255, .18); } 50% { box-shadow: 0 4px 18px rgba(0, 212, 255, .6), 0 0 0 7px rgba(124, 77, 255, .08); } }
-@media (prefers-reduced-motion: reduce) { .ia-balao { animation: none; } }
 .ia { display: flex; flex-direction: column; gap: 8px; }
 .ia-log { display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow-y: auto; }
 .ia-msg { padding: 8px 10px; border: 1px solid var(--regua-forte); border-radius: 8px; white-space: pre-wrap; }
