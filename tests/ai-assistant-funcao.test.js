@@ -31,7 +31,7 @@ function rede(c) {
 const run = async (body, c, e, h) => { const n = rede(c); const r = await F.handle(req(body, h), e ?? env(), { fetch: n.fetch, agora: () => AGORA }); return { r, j: await r.json(), n }; };
 
 f('comando rápido vai para a Groq e vira ADD_SINGLE validado em centavos', async () => {
-  const { j, n } = await run({ mensagem: 'luz 120,50 hoje' }, { groq: oai({ intent: 'ADD_SINGLE', descricao: 'Luz', valor: 120.5, tipo: 'despesa', categoria: 'conta', data: '2026-12-05' }) });
+  const { j, n } = await run({ mensagem: 'gastei 120,50 de luz hoje' }, { groq: oai({ intent: 'ADD_SINGLE', descricao: 'Luz', valor: 120.5, tipo: 'despesa', categoria: 'conta', data: '2026-12-05' }) });
   assert.equal(j.ok, true); assert.equal(j.provedor, 'groq'); assert.equal(j.intent, 'ADD_SINGLE'); assert.equal(j.centavos, 12050); assert.equal(n.de('googleapis').length, 0);
 });
 f('ADD_RECURRING expande os meses e respeita o limite', async () => {
@@ -50,7 +50,7 @@ f('análise (CHAT) vai para o Gemini com o contexto agregado', async () => {
 });
 f('"Gemini, ..." e o seletor mudam o provedor; o prefixo some da frase', async () => {
   const c = F.classificar('Gemini, quanto gastei?', false); assert.equal(c.pref, 'gemini'); assert.equal(c.msg, 'quanto gastei?');
-  const { j } = await run({ mensagem: 'x 10 hoje', provedor: 'gemini' }, { gemini: gem({ intent: 'ADD_SINGLE', descricao: 'x', valor: 10, tipo: 'despesa', categoria: 'outro', data: '2026-12-05' }) });
+  const { j } = await run({ mensagem: 'gastei 10 de x hoje', provedor: 'gemini' }, { gemini: gem({ intent: 'ADD_SINGLE', descricao: 'x', valor: 10, tipo: 'despesa', categoria: 'outro', data: '2026-12-05' }) });
   assert.equal(j.provedor, 'gemini');
 });
 f('fallback: Groq 429 -> Gemini; os dois caem -> OpenRouter', async () => {
@@ -63,7 +63,7 @@ f('fallback: Groq 429 -> Gemini; os dois caem -> OpenRouter', async () => {
   assert.equal(r.j.ok, false); assert.equal(r.j.codigo, 'ia_indisponivel');
 });
 f('JSON inválido/inventado da IA é descartado e passa para a próxima', async () => {
-  const { j } = await run({ mensagem: 'luz 10' }, { groq: oai('desculpe, não sei'), gemini: gem({ intent: 'ADD_SINGLE', descricao: 'Luz', valor: -5, tipo: 'despesa', data: '2026-12-05' }), or: oai({ intent: 'NAO_ENTENDI' }) });
+  const { j } = await run({ mensagem: 'gastei 10 de luz' }, { groq: oai('desculpe, não sei'), gemini: gem({ intent: 'ADD_SINGLE', descricao: 'Luz', valor: -5, tipo: 'despesa', data: '2026-12-05' }), or: oai({ intent: 'NAO_ENTENDI' }) });
   assert.equal(j.intent, 'NAO_ENTENDI'); assert.equal(j.provedor, 'openrouter');
 });
 f('sem login válido, sem papel ou origem errada: nenhuma IA é chamada', async () => {
@@ -78,7 +78,7 @@ f('limites: mensagem grande, imagem de tipo errado e imagem enorme', async () =>
   assert.equal((await run({ mensagem: 'a', imagem: { mime: 'image/png', base64: 'A'.repeat(5_600_000) } }, {})).r.status, 413);
 });
 f('chaves só vão para o provedor certo (cabeçalho), nunca na URL nem no corpo', async () => {
-  const { n } = await run({ mensagem: 'luz 10 hoje' }, { groq: oai({ intent: 'NAO_ENTENDI' }) });
+  const { n } = await run({ mensagem: 'gastei 10 de luz hoje' }, { groq: oai({ intent: 'NAO_ENTENDI' }) });
   const g = n.de('groq')[0]; assert.equal(g.init.headers.authorization, 'Bearer k-groq'); assert.ok(!g.url.includes('k-groq') && !g.init.body.includes('k-groq'));
   const { n: n2 } = await run({ mensagem: 'analise' }, { gemini: gem('ok') });
   const m = n2.de('googleapis')[0]; assert.equal(m.init.headers['x-goog-api-key'], 'k-gem'); assert.ok(!m.url.includes('k-gem') && !JSON.stringify(m.init.headers).includes('k-groq'));
@@ -93,18 +93,18 @@ f('utilidades: data, mês e ordem dos provedores', () => {
 });
 
 f('Groq gpt-oss recebe limite folgado e raciocínio baixo (senão a resposta vem vazia)', async () => {
-  const { n } = await run({ mensagem: 'luz 10 hoje' }, { groq: oai({ intent: 'NAO_ENTENDI' }) });
+  const { n } = await run({ mensagem: 'gastei 10 de luz hoje' }, { groq: oai({ intent: 'NAO_ENTENDI' }) });
   const c = JSON.parse(n.de('groq')[0].init.body); assert.equal(c.reasoning_effort, 'low'); assert.ok(c.max_tokens >= 1500);
 });
 f('lançamento que nenhuma IA entendeu não vira conversa solta; devolve só códigos de diagnóstico', async () => {
-  const { j } = await run({ mensagem: 'luz 10 hoje' }, { groq: oai(''), gemini: new Response('', { status: 400 }), or: oai('texto solto') });
+  const { j } = await run({ mensagem: 'gastei 10 de luz hoje' }, { groq: oai(''), gemini: new Response('', { status: 400 }), or: oai('texto solto') });
   assert.equal(j.ok, false); assert.equal(j.codigo, 'ia_indisponivel');
   assert.deepEqual(j.diag, ['groq:vazio', 'gemini:http_400', 'openrouter:invalido']);
 });
 
 f('lançamento não recebe histórico; análise só recebe pares pergunta/resposta (comandos não viram "gastos")', async () => {
   const hist = [{ papel: 'eu', texto: 'luz 120 hoje' }, { papel: 'eu', texto: 'como estou?' }, { papel: 'ia', texto: 'Bem.' }, { papel: 'eu', texto: 'escola 450' }];
-  const a = await run({ mensagem: 'mercado 10 hoje', historico: hist }, { groq: oai({ intent: 'NAO_ENTENDI' }) });
+  const a = await run({ mensagem: 'gastei 10 de mercado hoje', historico: hist }, { groq: oai({ intent: 'NAO_ENTENDI' }) });
   assert.ok(!a.n.de('groq')[0].init.body.includes('luz 120'));
   const b = await run({ mensagem: 'analise', historico: hist }, { gemini: gem('ok') });
   const corpo = b.n.de('googleapis')[0].init.body;
@@ -126,12 +126,30 @@ f('mês sem ano já passado vira o próximo (dez/2026: "jan a jun" = 2027); com 
 f('estouro de tempo vira o código "tempo" (diagnóstico)', async () => {
   const trava = (init) => new Promise((_, rej) => init.signal.addEventListener('abort', () => rej(Object.assign(new Error('x'), { name: 'AbortError' }))));
   const n = rede({ groq: trava, gemini: trava, or: trava });
-  const r = await F.handle(req({ mensagem: 'x 1 hoje' }), env(), { fetch: n.fetch, agora: () => AGORA, tempoMs: 20 });
+  const r = await F.handle(req({ mensagem: 'gastei 1 de x hoje' }), env(), { fetch: n.fetch, agora: () => AGORA, tempoMs: 20 });
   const j = await r.json(); assert.equal(j.ok, false); assert.deepEqual(j.diag, ['groq:tempo', 'gemini:tempo', 'openrouter:tempo']);
 });
 
 f('503 (IA sobrecarregada) ganha uma segunda chance antes de passar para a próxima', async () => {
   let n503 = 0;
-  const { j, n } = await run({ mensagem: 'x 5 hoje', provedor: 'gemini' }, { gemini: () => (n503++ ? gem({ intent: 'NAO_ENTENDI' }) : new Response('', { status: 503 })) });
+  const { j, n } = await run({ mensagem: 'gastei 5 de x hoje', provedor: 'gemini' }, { gemini: () => (n503++ ? gem({ intent: 'QUERY', tipo: 'saida', de: '2026-11', ate: '2026-11' }) : new Response('', { status: 503 })) });
   assert.equal(j.provedor, 'gemini'); assert.equal(n.de('googleapis').length, 2); assert.equal(n.de('groq').length, 0);
+});
+
+f('lançamento simples resolve por regra local, sem chamar nenhuma IA', async () => {
+  const { j, n } = await run({ mensagem: 'luz 120 hoje' }, {});
+  assert.equal(j.ok, true); assert.equal(j.intent, 'ADD_SINGLE'); assert.equal(j.centavos, 12000); assert.equal(j.data, '2026-12-05'); assert.equal(j.provedor, 'regra local');
+  assert.equal(n.de('groq').length + n.de('googleapis').length + n.de('openrouter').length, 0);
+  const hoje = '2026-12-05';
+  assert.equal(F.parseSimples('mercado 89,90 ontem', hoje).data, '2026-12-04');
+  assert.equal(F.parseSimples('padaria R$ 12 03/12', hoje).data, '2026-12-03');
+  assert.equal(F.parseSimples('salário 5000 hoje', hoje).tipo, 'receita');
+  for (const x of ['escola 450 de jan a jun', 'aluguel 900 todo mês', 'gastei 10 de luz', 'quanto gastei em novembro', '120 luz', 'tv 300 em 10 vezes']) assert.equal(F.parseSimples(x, hoje), null, x);
+});
+f('"não entendi" de uma IA não encerra: a próxima tenta; se todas não entendem, devolve não entendi', async () => {
+  const ok = { intent: 'ADD_SINGLE', descricao: 'Luz', valor: 120, tipo: 'despesa', categoria: 'conta', data: '2026-12-05' };
+  let r = await run({ mensagem: 'paguei a conta de luz de 120 hoje' }, { groq: oai({ intent: 'NAO_ENTENDI' }), gemini: gem(ok) });
+  assert.equal(r.j.intent, 'ADD_SINGLE'); assert.equal(r.j.provedor, 'gemini');
+  r = await run({ mensagem: 'paguei a conta de luz de 120 hoje' }, { groq: oai({ intent: 'NAO_ENTENDI' }), gemini: gem({ intent: 'NAO_ENTENDI' }), or: oai({ intent: 'NAO_ENTENDI' }) });
+  assert.equal(r.j.ok, true); assert.equal(r.j.intent, 'NAO_ENTENDI');
 });
