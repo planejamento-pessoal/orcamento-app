@@ -585,3 +585,13 @@ html.trava-escondida #app, html.trava-escondida .sheet, html.trava-escondida .sc
   html.imprime-rel .sheet-corpo { overflow: visible; max-height: none; padding: 0; }
   html.imprime-rel .rel-lista li, html.imprime-rel .rel-tabela tr { break-inside: avoid; }
 }
+
+/* chat com IA (aba Conta) */
+.ia { display: flex; flex-direction: column; gap: 8px; }
+.ia-log { display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow-y: auto; }
+.ia-msg { padding: 8px 10px; border: 1px solid var(--regua-forte); border-radius: 8px; white-space: pre-wrap; }
+.ia-eu { align-self: flex-end; background: var(--fundo-suave, transparent); }
+.ia-selo, .ia-aviso { font-size: 0.85em; opacity: 0.8; margin-top: 4px; }
+.ia-barra { display: flex; gap: 6px; }
+.ia-txt { flex: 1; min-width: 0; font: inherit; padding: 8px; }
+.ia-sel, .ia-env, .ia-cam, .ia-ok, .ia-no { font: inherit; padding: 8px 10px; }

@@ -624,6 +624,18 @@
     return sb.rpc('admin_set_role', { p_user: userId, p_role: role }).then(function (r) { return r.error ? fail(r.error) : good(); }, fail);
   }
 
+  // Chat com IA (função ai-assistant). Devolve sempre { ok:true, ... } ou { ok:false, codigo }. Só o texto/foto do pedido sai daqui.
+  function askAI(body) {
+    return withSession(function () {
+      return sb.functions.invoke('ai-assistant', { body: body, timeout: 45000 }).then(function (r) {
+        if (!r.error) return r.data && typeof r.data === 'object' ? r.data : { ok: false, codigo: 'resposta_estranha' };
+        var res = r.error.context;
+        if (res && typeof res.json === 'function') return res.json().then(function (b) { return { ok: false, codigo: b && /^[a-z0-9_]{1,40}$/.test(b.codigo || '') ? b.codigo : (res.status === 404 ? 'funcao_nao_instalada' : 'resposta_estranha') }; }, function () { return { ok: false, codigo: 'resposta_estranha' }; });
+        return { ok: false, codigo: 'sem_resposta' };
+      }, function () { return { ok: false, codigo: 'sem_resposta' }; });
+    }).then(function (x) { return x && typeof x.ok === 'boolean' ? x : { ok: false, codigo: 'sem_login' }; });
+  }
+
   // ── Pluggy: faturas dos cartões, Avenue e cofrinho da 99Pay (só leitura; só o admin vê) ──────────────────────────────
   // Quem lê o MeuPluggy é a função "leitura-pluggy" do Supabase (pasta supabase/functions/leitura-pluggy); o app nunca fala com a
   // Pluggy e não guarda chave nenhuma dela. A função grava o resultado, já conferido, em pluggy_snapshots (uma linha por área) e
@@ -1024,7 +1036,7 @@
     onAuth: onAuth, captchaKey: captchaKey, captchaProblem: captchaProblem, signIn: signIn, signUp: signUp, signOut: signOut, resetPassword: resetPassword,
     updatePassword: updatePassword, changePassword: changePassword,
     loadProfile: loadProfile, redeem: redeem, loadAll: loadAll, readCache: readCache, clearCache: clearCache, patchCache: patchCache,
-    createItem: createItem, updateItem: updateItem, deleteItem: deleteItem, applyEdit: applyEdit, saveSettings: saveSettings, setSettled: setSettled,
+    createItem: createItem, askAI: askAI, updateItem: updateItem, deleteItem: deleteItem, applyEdit: applyEdit, saveSettings: saveSettings, setSettled: setSettled,
     createPurchase: createPurchase, updatePurchase: updatePurchase, deletePurchase: deletePurchase,
     loadSaldo99: loadSaldo99, readSaldo99: readSaldo99, saldo99Summary: saldo99Summary, saldo99Text: saldo99Text, saldo99Hint: saldo99Hint, saldo99Reply: saldo99Reply,
     saldoReal: saldoReal, sameSaldoReal: sameSaldoReal, markTime: markTime,
