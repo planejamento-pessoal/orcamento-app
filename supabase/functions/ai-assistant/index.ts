@@ -33,7 +33,7 @@ type Prov = "groq" | "gemini" | "openrouter";
 const FN = "ai-assistant";
 const MODELOS: Record<Prov, string> = { groq: "openai/gpt-oss-20b", gemini: "gemini-3.6-flash", openrouter: "openrouter/free" };
 const CHAVES: Record<Prov, string> = { groq: "GROQ_API_KEY", gemini: "GEMINI_API_KEY", openrouter: "OPENROUTER_API_KEY" };
-const MAX_MSG = 1500, MAX_CTX = 6000, MAX_IMG_B64 = 5_500_000, MAX_HIST = 6, MAX_MESES = 60, TEMPO_PADRAO = 40_000;
+const MAX_MSG = 1500, MAX_CTX = 6000, MAX_IMG_B64 = 5_500_000, MAX_HIST = 6, MAX_MESES = 60, TEMPO_PADRAO = 40_000, TEMPO_FOTO = 20_000;
 const MIMES = ["image/jpeg", "image/png", "image/webp"];
 const LIM_JANELA_MS = 10 * 60_000, LIM_PEDIDOS = 30;
 const usos = new Map<string, number[]>();   // limite simples por pessoa (por instância; as cotas dos provedores são o limite de verdade)
@@ -210,7 +210,7 @@ function resp(corpo: Json, http: number, cors: Record<string, string>): Response
 }
 
 export async function handle(req: Request, env: Env, deps: Deps = {}): Promise<Response> {
-  const f = deps.fetch ?? ((u: string, i?: Json) => fetch(u, i)), agora = deps.agora ? deps.agora() : new Date(), tempo = deps.tempoMs ?? TEMPO_PADRAO;
+  const f = deps.fetch ?? ((u: string, i?: Json) => fetch(u, i)), agora = deps.agora ? deps.agora() : new Date(), tempoBase = deps.tempoMs ?? TEMPO_PADRAO;
   const app = origemDe(env.get("APP_ORIGIN")), orig = req.headers.get("origin");
   const cors: Record<string, string> = app && orig === app
     ? { "access-control-allow-origin": app, "access-control-allow-methods": "POST, OPTIONS", "access-control-allow-headers": "authorization, apikey, content-type, x-client-info", vary: "Origin" }
@@ -260,6 +260,7 @@ export async function handle(req: Request, env: Env, deps: Deps = {}): Promise<R
   const hist = par.join("\n");
   const ctx = typeof b?.contexto === "string" ? b.contexto.slice(0, MAX_CTX) : "";
   const imagem = img ? { mime: img.mime, b64: img.base64 } : undefined;
+  const tempo = deps.tempoMs ?? (imagem ? TEMPO_FOTO : tempoBase);   // foto: 20 s por IA (se a primeira travar, a próxima ainda cabe no tempo do app)
   let tarefa = c.tarefa;
   const tentadas: string[] = [];
 

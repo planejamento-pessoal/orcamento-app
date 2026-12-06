@@ -627,7 +627,7 @@
   // Chat com IA (função ai-assistant). Devolve sempre { ok:true, ... } ou { ok:false, codigo }. Só o texto/foto do pedido sai daqui.
   function askAI(body) {
     return withSession(function () {
-      return sb.functions.invoke('ai-assistant', { body: body, timeout: 45000 }).then(function (r) {
+      return sb.functions.invoke('ai-assistant', { body: body, timeout: 90000 }).then(function (r) {
         if (!r.error) return r.data && typeof r.data === 'object' ? r.data : { ok: false, codigo: 'resposta_estranha' };
         var res = r.error.context;
         if (res && typeof res.json === 'function') return res.json().then(function (b) { return { ok: false, codigo: b && /^[a-z0-9_]{1,40}$/.test(b.codigo || '') ? b.codigo : (res.status === 404 ? 'funcao_nao_instalada' : 'resposta_estranha') }; }, function () { return { ok: false, codigo: 'resposta_estranha' }; });
