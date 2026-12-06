@@ -5,6 +5,16 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Perguntar "é você?" com a digital do celular (o Android faz a pergunta; o app nunca recebe a digital). -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- Foto do comprovante (câmera), localização, microfone e avisos: o Android só libera depois que a pessoa aceita,
+         e só a página do app pode pedir (MainActivity.Chrome). Declaradas agora para futuras versões não exigirem reinstalar. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <application
         android:allowBackup="false"
