@@ -112,6 +112,22 @@ export function normalizar(o: Json, hoje: string, msg = ""): Json | null {
 }
 
 // Frase -> tipo de tarefa e provedor pedido. "Gemini, ..." no começo escolhe o Gemini e some da frase.
+// Lançamento simples ("luz 120 hoje", "mercado 89,90 ontem", "padaria 12 05/12") resolve por regra, sem IA:
+// mais rápido, de graça e sem o vai-e-volta que os modelos pequenos às vezes erram. Qualquer outra forma segue para a IA.
+export function parseSimples(msg: string, hoje: string): Json | null {
+  const m = /^([a-zà-úç][a-zà-úç .'-]{1,40}?)\s+(?:r\$\s*)?(\d{1,6}(?:[.,]\d{1,2})?)\s*(hoje|ontem|anteontem|\d{1,2}\/\d{1,2}(?:\/\d{4})?)?$/i.exec(msg.trim());
+  if (!m || /\b(todo|todos|m[eê]s|meses|at[eé]|parcela|vezes|por|de|a)\b/i.test(m[1])) return null;
+  const base = new Date(hoje + "T00:00:00Z"), q = (m[3] ?? "hoje").toLowerCase();
+  let data = hoje;
+  if (q === "ontem" || q === "anteontem") data = new Date(base.getTime() - (q === "ontem" ? 1 : 2) * 86400_000).toISOString().slice(0, 10);
+  else if (q.includes("/")) {
+    const [d, mo, a] = q.split("/"), ano = a ?? hoje.slice(0, 4);
+    data = ano + "-" + mo.padStart(2, "0") + "-" + d.padStart(2, "0");
+  }
+  const nome = m[1].trim(), receita = /^(recebi|sal[aá]rio|receita|entrada|pix recebido)/i.test(nome);
+  return normalizar({ intent: "ADD_SINGLE", descricao: nome.charAt(0).toUpperCase() + nome.slice(1), valor: m[2].replace(",", "."), tipo: receita ? "receita" : "despesa", categoria: receita ? "renda" : "conta", data }, hoje);
+}
+
 export function classificar(msg: string, temImagem: boolean, escolha?: string) {
   let m = msg.trim(), pref: Prov | null = escolha === "gemini" || escolha === "groq" ? escolha : null;
   const mm = /^(gemini|groq)\s*[,:\-]\s*/i.exec(m);
@@ -248,6 +264,7 @@ export async function handle(req: Request, env: Env, deps: Deps = {}): Promise<R
   const tentadas: string[] = [];
 
   async function rodar(t: string, q: Pedido): Promise<{ prov: Prov; txt: string } | null> {
+    let ne: { prov: Prov; txt: string } | null = null;   // "não entendi" de uma IA não encerra: a próxima pode entender
     for (const p of ordemProvedores(t, c.pref, tem)) {
       const modelo = (env.get(p.toUpperCase() + "_MODEL") ?? "").trim() || MODELOS[p];
       let s = await chamar(p, (env.get(CHAVES[p]) ?? "").trim(), modelo, q, f, tempo);
@@ -255,13 +272,17 @@ export async function handle(req: Request, env: Env, deps: Deps = {}): Promise<R
       if (s.ok) {
         if (!q.json) return { prov: p, txt: s.texto };
         const n = normalizar(lerJson(s.texto), hoje, c.msg);
-        if (n) return { prov: p, txt: JSON.stringify(n) };
-        tentadas.push(p + ":invalido");
+        if (n && n.intent !== "NAO_ENTENDI") return { prov: p, txt: JSON.stringify(n) };
+        if (n) { ne = ne ?? { prov: p, txt: JSON.stringify(n) }; tentadas.push(p + ":nao_entendi"); } else tentadas.push(p + ":invalido");
       } else tentadas.push(p + ":" + s.codigo);
     }
-    return null;
+    return ne;
   }
   try {
+    if (tarefa === "RAPIDO") {
+      const ls = parseSimples(c.msg, hoje);
+      if (ls) { console.log(JSON.stringify({ fn: FN, tarefa, prov: "regra", intent: "ADD_SINGLE" })); return resp({ ok: true, provedor: "regra local", ...ls }, 200, cors); }
+    }
     if (tarefa !== "CHAT") {
       const q: Pedido = { sistema: promptJson(hoje, !!imagem), usuario: "Pedido: " + c.msg, json: true, imagem, maxTok: 400 };
       const r = await rodar(tarefa, q);
