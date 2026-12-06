@@ -43,3 +43,8 @@ test('datas do chat no formato brasileiro', () => {
   assert.match(s, /'em ' \+ dataBR\(p\.data\)/); assert.match(s, /'Total de ' \+ mesBR\(q\.de\)/);
   assert.equal(carregar(DATA)({ tipo: 'saida', de: '2026-11', ate: '2026-12', agrupar: 'total' }).slice(0, 26), 'Total de 11/2026 a 12/2026');
 });
+
+test('depois de gravar, o chat recarrega do banco e abre o mês do lançamento (senão o item novo não aparece)', () => {
+  const s = fs.readFileSync(path.join(root, 'account-view.js'), 'utf8');
+  assert.match(s, /if \(r && r\.ok\) App\.reload\(true\)\.then\(function \(\) \{ App\.go\('mes', \{ month: \(p\.data \|\| p\.inicio\)\.slice\(0, 7\) \}\); \}\);/);
+});

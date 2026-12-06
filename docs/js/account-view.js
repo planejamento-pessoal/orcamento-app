@@ -521,7 +521,7 @@
       var rec = p.intent === 'ADD_RECURRING', b = add('ia', (rec ? 'Repetir todo mês: ' : 'Lançar: ') + p.descricao + ' — ' + brl(p.centavos) + ' (' + (p.tipo === 'receita' ? 'entrada' : 'saída') + ') ' +
         (rec ? 'de ' + mesBR(p.inicio) + (p.fim ? ' até ' + mesBR(p.fim) + ' (' + p.meses.length + ' meses)' : ' sem data final') : 'em ' + dataBR(p.data)));
       var ok = el('button', 'ia-ok', 'Confirmar Lançamento'), no = el('button', 'ia-no', 'Cancelar');
-      ok.onclick = function () { ok.disabled = no.disabled = true; gravar(p).then(function (r) { ok.remove(); no.remove(); b.appendChild(el('div', 'ia-selo', r && r.ok ? 'Gravado.' : 'Não gravou: ' + ((r && r.error) || 'erro'))); if (r && r.ok && App.render) App.render(true); }); };
+      ok.onclick = function () { ok.disabled = no.disabled = true; gravar(p).then(function (r) { ok.remove(); no.remove(); b.appendChild(el('div', 'ia-selo', r && r.ok ? 'Gravado.' : 'Não gravou: ' + ((r && r.error) || 'erro'))); if (r && r.ok) App.reload(true).then(function () { App.go('mes', { month: (p.data || p.inicio).slice(0, 7) }); }); }); };   // busca de novo no banco (o app guarda uma cópia) e mostra o mês onde caiu
       no.onclick = function () { ok.remove(); no.remove(); b.appendChild(el('div', 'ia-selo', 'Cancelado.')); };
       b.appendChild(ok); b.appendChild(no); selo(b, prov);
     }
