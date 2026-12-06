@@ -101,3 +101,17 @@ f('lançamento que nenhuma IA entendeu não vira conversa solta; devolve só có
   assert.equal(j.ok, false); assert.equal(j.codigo, 'ia_indisponivel');
   assert.deepEqual(j.diag, ['groq:vazio', 'gemini:http_400', 'openrouter:invalido']);
 });
+
+f('lançamento não recebe histórico; análise só recebe pares pergunta/resposta (comandos não viram "gastos")', async () => {
+  const hist = [{ papel: 'eu', texto: 'luz 120 hoje' }, { papel: 'eu', texto: 'como estou?' }, { papel: 'ia', texto: 'Bem.' }, { papel: 'eu', texto: 'escola 450' }];
+  const a = await run({ mensagem: 'mercado 10 hoje', historico: hist }, { groq: oai({ intent: 'NAO_ENTENDI' }) });
+  assert.ok(!a.n.de('groq')[0].init.body.includes('luz 120'));
+  const b = await run({ mensagem: 'analise', historico: hist }, { gemini: gem('ok') });
+  const corpo = b.n.de('googleapis')[0].init.body;
+  assert.ok(corpo.includes('como estou?') && corpo.includes('Bem.') && !corpo.includes('luz 120') && !corpo.includes('escola 450'));
+});
+f('Gemini: modelo atual, sem temperature e com folga de tokens', async () => {
+  const { n } = await run({ mensagem: 'analise' }, { gemini: gem('ok') });
+  assert.ok(n.de('googleapis')[0].url.includes('gemini-3.6-flash'));
+  const c = JSON.parse(n.de('googleapis')[0].init.body).generationConfig; assert.equal(c.temperature, undefined); assert.ok(c.maxOutputTokens >= 3000);
+});

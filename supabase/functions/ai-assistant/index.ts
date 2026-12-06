@@ -31,7 +31,7 @@ type Deps = { fetch?: (url: string, init?: Json) => Promise<Response>; agora?: (
 type Prov = "groq" | "gemini" | "openrouter";
 
 const FN = "ai-assistant";
-const MODELOS: Record<Prov, string> = { groq: "openai/gpt-oss-20b", gemini: "gemini-2.5-flash", openrouter: "openrouter/free" };
+const MODELOS: Record<Prov, string> = { groq: "openai/gpt-oss-20b", gemini: "gemini-3.6-flash", openrouter: "openrouter/free" };
 const CHAVES: Record<Prov, string> = { groq: "GROQ_API_KEY", gemini: "GEMINI_API_KEY", openrouter: "OPENROUTER_API_KEY" };
 const MAX_MSG = 1500, MAX_CTX = 6000, MAX_IMG_B64 = 5_500_000, MAX_HIST = 6, MAX_MESES = 60, TEMPO_PADRAO = 25_000;
 const MIMES = ["image/jpeg", "image/png", "image/webp"];
@@ -127,7 +127,7 @@ function promptJson(hoje: string, imagem: boolean): string {
 Escolha "intent":
 QUERY {intent,tipo:"saida|entrada|ambos",de:"AAAA-MM",ate:"AAAA-MM",item?,agrupar?:"total|item"} (perguntas sobre quanto/total já lançado)
 ADD_SINGLE {intent,descricao,valor,tipo:"despesa|receita",categoria:"conta|cartao|renda|outro",data:"AAAA-MM-DD",forma_pagamento?} (um lançamento; "hoje"=${hoje})
-ADD_RECURRING {intent,descricao,valor,tipo,inicio:"AAAA-MM",fim:"AAAA-MM"|null,dia_vencimento?} (todo mês; "até dezembro"=dezembro do ano de início, ou do ano atual se sem início; sem fim=null)
+ADD_RECURRING {intent,descricao,valor,tipo,inicio:"AAAA-MM",fim:"AAAA-MM"|null,dia_vencimento?} (todo mês; mês sem ano = a próxima vez que esse mês chega a partir de hoje, ex.: em dezembro de 2026 "jan" = 2027-01; "até dezembro"=dezembro do mesmo ano do início; sem fim=null)
 CHAT {intent,texto} (análises, dicas, comparações)
 NAO_ENTENDI {intent}
 valor em reais (número). Não invente dados ausentes: se faltar valor ou descrição, NAO_ENTENDI.`;
@@ -146,8 +146,9 @@ async function chamar(p: Prov, chave: string, modelo: string, q: Pedido, f: NonN
       url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelo)}:generateContent`;
       const partes: Json[] = [{ text: q.usuario }];
       if (q.imagem) partes.push({ inlineData: { mimeType: q.imagem.mime, data: q.imagem.b64 } });
-      const gen: Json = { temperature: q.json ? 0 : 0.4, maxOutputTokens: q.maxTok };
-      if (q.json) { gen.responseMimeType = "application/json"; gen.thinkingConfig = { thinkingBudget: 0 }; }
+      // Gemini 3.x: sem temperature (descontinuado) e com folga de tokens, porque o modelo pode "pensar" antes de responder
+      const gen: Json = { maxOutputTokens: Math.max(q.maxTok, 3000) };
+      if (q.json) gen.responseMimeType = "application/json";
       init = {
         method: "POST", signal: ctl.signal, headers: { "content-type": "application/json", "x-goog-api-key": chave },
         body: JSON.stringify({ systemInstruction: { parts: [{ text: q.sistema }] }, contents: [{ role: "user", parts: partes }], generationConfig: gen }),
@@ -230,7 +231,10 @@ export async function handle(req: Request, env: Env, deps: Deps = {}): Promise<R
 
   // 4) rotear e chamar, com fallback
   const hoje = hojeSP(agora), c = classificar(msgBruta || "comprovante", !!img, typeof b?.provedor === "string" ? b.provedor : undefined);
-  const hist = Array.isArray(b?.historico) ? b.historico.slice(-MAX_HIST).map((h: Json) => (h?.papel === "ia" ? "IA: " : "Pessoa: ") + (texto(h?.texto, 400) ?? "")).join("\n") : "";
+  // só conversas de análise (pergunta da pessoa seguida da resposta da IA); comandos de lançamento não entram, senão a IA os confunde com gastos
+  const hv: Json[] = Array.isArray(b?.historico) ? b.historico.slice(-MAX_HIST) : [], par: string[] = [];
+  for (let i = 0; i + 1 < hv.length; i++) if (hv[i]?.papel === "eu" && hv[i + 1]?.papel === "ia") par.push("Pessoa: " + (texto(hv[i].texto, 400) ?? ""), "IA: " + (texto(hv[i + 1].texto, 400) ?? ""));
+  const hist = par.join("\n");
   const ctx = typeof b?.contexto === "string" ? b.contexto.slice(0, MAX_CTX) : "";
   const imagem = img ? { mime: img.mime, b64: img.base64 } : undefined;
   let tarefa = c.tarefa;
@@ -251,7 +255,7 @@ export async function handle(req: Request, env: Env, deps: Deps = {}): Promise<R
   }
   try {
     if (tarefa !== "CHAT") {
-      const q: Pedido = { sistema: promptJson(hoje, !!imagem), usuario: (hist ? hist + "\n" : "") + "Pedido: " + c.msg, json: true, imagem, maxTok: 400 };
+      const q: Pedido = { sistema: promptJson(hoje, !!imagem), usuario: "Pedido: " + c.msg, json: true, imagem, maxTok: 400 };
       const r = await rodar(tarefa, q);
       if (r) {
         const dados = JSON.parse(r.txt);
