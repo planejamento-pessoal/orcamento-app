@@ -24,7 +24,7 @@ Roteamento: foto e análise → Gemini; comando rápido → Groq; escolha manual
 1. **Chaves grátis:** Groq (console.groq.com), Gemini (aistudio.google.com/apikey), OpenRouter (openrouter.ai/keys). Basta uma; ter as 3 dá mais folga.
 2. **Supabase → Edge Functions → Secrets:** `GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY` (você digita) e `APP_ORIGIN` = `https://planejamento-pessoal.github.io` (já existe, é o mesmo das outras funções).
 3. **Publicar:** Edge Functions → Deploy a new function → nome `ai-assistant` → colar o `index.ts` → **Verify JWT desligado**. (Pela linha de comando: `supabase functions deploy ai-assistant --no-verify-jwt`.)
-4. **Ligar no app (ainda não feito):** precisa de 3 linhas em `docs/js/data.js` (`App.data.askAI`, chama `sb.functions.invoke('ai-assistant', { body })`), copiar `extras/ai-chat/ai-chat.js` para `docs/js/`, e acrescentá-lo à lista de arquivos de `docs/index.html` e do `docs/sw.js`. Esses dois são arquivos travados por testes: só mexo com a sua autorização.
+4. **No app (1.8.0):** aba **Conta → Assistente (IA) → Abrir o chat** (só admin/editor). O código mora em `docs/js/account-view.js` e `askAI` em `docs/js/data.js`; sem arquivo novo, para o APK instalado continuar abrindo sem internet. Enquanto a função não estiver publicada, o chat responde "O chat ainda não foi configurado".
 
 ## Modelos (podem mudar)
 Padrão: `openai/gpt-oss-20b` (Groq), `gemini-2.5-flash`, `openrouter/free`. Para trocar sem republicar: secrets `GROQ_MODEL`, `GEMINI_MODEL`, `OPENROUTER_MODEL`. Cotas grátis mudam; se uma IA ficar sem cota, o fallback cobre.
