@@ -31,7 +31,7 @@ as $$
     limit 1
   ),
   itens as (
-    select i.kind, i.name, i.carry_over,
+    select i.kind, i.name, i.carry_over, i.due_day,
       coalesce(e.amount, (select r.amount from item_rates r
         where r.item_id = i.id and r.from_month <= p_mes
         order by r.from_month desc limit 1)) as valor,
@@ -49,7 +49,7 @@ as $$
     'saldo99_cents', (select balance_cents from leitura),
     'lido_em', (select data_as_of from leitura),
     'itens', coalesce(jsonb_agg(jsonb_build_object(
-        'kind', kind, 'nome', name, 'carry', carry_over,
+        'kind', kind, 'nome', name, 'carry', carry_over, 'due_day', due_day,
         'cents', round(valor * 100)::bigint,
         'pago', marcado and (settled_at is null
                  or (select data_as_of from leitura) is null
