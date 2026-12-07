@@ -595,6 +595,31 @@ public class MainActivity extends Activity {
                 }
             });
         }
+
+        // Avisos de vencimento: a página manda a lista dos próximos avisos (JSON: dia/hora e texto). Quem confere, guarda e
+        // agenda é o AvisoReceiver; lista vazia apaga tudo (ao sair do app). Nada volta para a página.
+        @JavascriptInterface
+        public void agendarAvisos(final String json) {
+            if (json == null || json.length() > 20000) return;
+            AvisoReceiver.salvar(getApplicationContext(), json);
+            if (json.length() > 2) {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        pedirPermissaoAvisos();
+                    }
+                });
+            }
+        }
+    }
+
+    private boolean pediuAvisos;
+
+    /** Android 13 ou mais novo: o aviso só aparece depois que a pessoa aceita (pergunta uma vez por abertura do app). */
+    private void pedirPermissaoAvisos() {
+        if (pediuAvisos || Build.VERSION.SDK_INT < 33 || tem(Manifest.permission.POST_NOTIFICATIONS)) return;
+        pediuAvisos = true;
+        requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, REQ_PERMISSAO + 4);
     }
 
     // ── digital ────────────────────────────────────────────────────────────
