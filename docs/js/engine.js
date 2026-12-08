@@ -389,19 +389,32 @@
   }
 
   // ── reserva de emergência (a parte "RESERVA DE EMERGÊNCIA" da aba ANÁLISE da planilha) ─────────────
-  // Base = média mensal das saídas LANÇADAS nos meses de `tl` (meses sem nenhuma saída não entram na média).
-  // Para cada prazo (3 a 12 meses): meta = base × meses; falta = quanto o saldo do primeiro mês ainda não cobre.
-  // Só junta números que as telas já mostram (timeline); nada novo é lido do banco.
-  function reserva(tl, saldo) {
-    var soma = 0, n = 0, i, base, linhas = [], k, meta;
-    for (i = 0; i < tl.length; i++) { if (tl[i].saidas > 0) { soma += tl[i].saidas; n++; } }
-    if (!n) return { base: null, meses: 0, saldo: saldo == null ? null : saldo, linhas: [] };
-    base = Math.round(soma / n);
-    for (k = 3; k <= 12; k++) {
-      meta = base * k;
-      linhas.push({ meses: k, meta: meta, falta: saldo == null ? null : Math.max(0, meta - saldo), ok: saldo == null ? null : saldo >= meta });
+  // Base mensal = soma dos itens de saída marcados como essenciais (média dos meses em que o item tem valor, nos 12 meses
+  // a partir de `from`) + alimentação (settings.reserve_food, que não é um item do orçamento). Só junta números que o
+  // motor já calcula (amountAt): nada novo é lido do banco. Tudo em centavos.
+  //  • meta = base × meses (meses = settings.reserve_target_months, padrão 6; a tabela mostra 3, 6, 9 e 12);
+  //  • falta = quanto ainda não está guardado (settings.reserve_saved);
+  //  • porMes = o que guardar por mês para chegar lá em 12, 24 ou 36 meses (arredondado para cima).
+  function reserva(idx, settings, from) {
+    var st = settings || {}, f = mi(from), items = idx.items || [], out = [], tot = 0, i, k, c, soma, n;
+    for (i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (!it.essential || it.kind !== 'saida' || it.active === false || isCarry(idx, it)) continue;
+      soma = 0; n = 0;
+      for (k = 0; k < 12; k++) { c = amountAt(idx, it, f + k).cents; if (c > 0) { soma += c; n++; } }
+      var avg = n ? Math.round(soma / n) : 0;
+      out.push({ id: it.id, name: it.name, cents: avg });
+      tot += avg;
     }
-    return { base: base, meses: n, saldo: saldo == null ? null : saldo, linhas: linhas };
+    var food = cents(st.reserve_food || 0), base = tot + food, saved = cents(st.reserve_saved || 0);
+    var alvo = Math.max(1, Math.round(Number(st.reserve_target_months) || 6)), prazo = Math.max(1, Math.round(Number(st.reserve_deadline_months) || 24));
+    function linha(m) {
+      var meta = base * m, falta = Math.max(0, meta - saved);
+      return { meses: m, meta: meta, falta: falta, ok: saved >= meta, porMes: falta > 0 ? Math.ceil(falta / prazo) : 0 };
+    }
+    var target = linha(alvo), prazos = [12, 24, 36].map(function (p) { return { meses: p, porMes: target.falta > 0 ? Math.ceil(target.falta / p) : 0 }; });
+    return { itens: out, essenciais: tot, food: food, base: base, saved: saved, alvo: alvo, prazo: prazo, target: target,
+      linhas: [3, 6, 9, 12].map(linha), prazos: prazos };
   }
 
   // ── relatórios ─────────────────────────────────────────────────────────

@@ -111,26 +111,46 @@
     tl.forEach(function (p) { if (p.live && !lv) lv = p; });
     if (lv) main.appendChild(h('p', { 'class': 'ajuda', style: 'padding:6px 16px 0', text: F.monthShort(lv.month) + ' parte do saldo que a 99Pay informou (dado de ' + F.whenShort(new Date(lv.live.asOf).toISOString()) + '): saldo lido + o que falta receber − o que falta pagar. Os meses seguintes partem desse saldo.' }));
 
-    // reserva de emergência (a mesma conta da aba ANÁLISE da planilha): quantos meses de saídas o saldo do mês atual cobre
-    (function () {
-      var cur = F.currentMonth(), t12 = E.timeline(idx, settings, cur, 12), r = E.reserva(t12, t12[0] ? t12[0].saldo : null);
-      main.appendChild(h('div', { 'class': 'secao' }, h('h2', { text: 'Reserva de emergência' })));
-      if (!r.base) { main.appendChild(h('p', { 'class': 'ajuda', style: 'padding:0 16px', text: 'Sem saídas lançadas nos próximos 12 meses para calcular.' })); return; }
-      main.appendChild(h('p', { 'class': 'resumo-proj' }, 'Base: ', h('b', { text: F.money(r.base) }), ' por mês (média das saídas lançadas em ' + r.meses + (r.meses === 1 ? ' mês' : ' meses') + ', de ' + F.monthShort(cur) + ' em diante). ',
-        r.saldo == null ? 'Saldo de ' + F.monthShort(cur) + ' ainda não calculado.' : 'Saldo de ' + F.monthShort(cur) + ': ' + F.money(r.saldo) + '.'));
+    reservaCard(main, idx, settings);
+  }
+
+  // ══ Reserva de emergência ═════════════════════════════════════════════════════════════════════════
+  // Só as contas que a família marcou como essenciais + alimentação; a meta é a base × os meses escolhidos. O que já foi
+  // guardado e os prazos ficam no banco (app_settings), então os dois enxergam o mesmo. O motor (Engine.reserva) faz as contas.
+  function reservaCard(main, idx, settings) {
+    var r = E.reserva(idx, settings, F.currentMonth()), can = App.can();
+    main.appendChild(h('div', { 'class': 'secao' }, h('h2', { text: 'Reserva de emergência' })));
+    if (!r.base) {
+      main.appendChild(h('p', { 'class': 'ajuda', style: 'padding:0 16px', text: 'Escolha as contas essenciais (as que precisam ser pagas mesmo se vocês ficarem sem renda) e informe a alimentação.' }));
+    } else {
+      main.appendChild(h('p', { 'class': 'resumo-proj' }, 'Custo essencial: ', h('b', { text: F.money(r.base) }), ' por mês (contas essenciais ' + F.money(r.essenciais) + ' + alimentação ' + F.money(r.food) + ').'));
+      if (r.itens.length) main.appendChild(h('p', { 'class': 'ajuda', style: 'padding:0 16px', text: 'Contas essenciais: ' + r.itens.map(function (i) { return i.name; }).join(', ') + '.' }));
+      main.appendChild(h('p', { 'class': 'resumo-proj' }, 'Meta de ' + r.alvo + ' meses: ', h('b', { text: F.money(r.target.meta) }), '. Já guardado: ', h('b', { text: F.money(r.saved) }), '. ',
+        r.target.ok ? h('b', { text: 'Meta atingida.' }) : h('b', { 'class': 'low-txt', text: 'Faltam ' + F.money(r.target.falta) + '.' })));
       var rb = h('tbody');
       r.linhas.forEach(function (l) {
         rb.appendChild(h('tr', null,
           h('td', null, h('div', { 'class': 'cel', text: l.meses + ' meses' })),
           h('td', null, h('div', { 'class': 'cel', text: F.money(l.meta, { bare: true }) })),
-          h('td', null, h('div', { 'class': 'cel' + (l.ok === false ? ' neg-txt' : ''), text: l.ok === null ? '—' : (l.ok ? 'Atingida' : 'Faltam ' + F.money(l.falta)) }))));
+          h('td', null, h('div', { 'class': 'cel' + (l.ok ? '' : ' neg-txt'), text: l.ok ? 'Atingida' : 'Faltam ' + F.money(l.falta) }))));
       });
       main.appendChild(h('table', { 'class': 'tabela' },
         h('caption', { text: 'Reserva de emergência' }),
-        h('thead', null, h('tr', null, h('th', { scope: 'col', text: 'Prazo' }), h('th', { scope: 'col', text: 'Meta (R$)' }), h('th', { scope: 'col', text: 'Situação' }))),
-        rb));
-      main.appendChild(h('p', { 'class': 'ajuda', style: 'padding:6px 16px 0', text: 'Conta só o que está lançado: meses sem lançamento não entram na média.' }));
-    })();
+        h('thead', null, h('tr', null, h('th', { scope: 'col', text: 'Prazo' }), h('th', { scope: 'col', text: 'Meta (R$)' }), h('th', { scope: 'col', text: 'Situação' }))), rb));
+      if (!r.target.ok) {
+        var pb = h('tbody');
+        r.prazos.forEach(function (p) {
+          pb.appendChild(h('tr', null, h('td', null, h('div', { 'class': 'cel', text: 'Em ' + p.meses + ' meses' })), h('td', null, h('div', { 'class': 'cel', text: F.money(p.porMes, { bare: true }) }))));
+        });
+        main.appendChild(h('table', { 'class': 'tabela' },
+          h('caption', { text: 'Quanto guardar por mês para a meta de ' + r.alvo + ' meses' }),
+          h('thead', null, h('tr', null, h('th', { scope: 'col', text: 'Chegar lá' }), h('th', { scope: 'col', text: 'Guardar por mês (R$)' }))), pb));
+      }
+      main.appendChild(h('p', { 'class': 'ajuda', style: 'padding:6px 16px 0', text: 'A base é a média dos valores lançados das contas essenciais nos próximos 12 meses, mais a alimentação.' }));
+    }
+    if (can) main.appendChild(h('div', { 'class': 'filtros' },
+      h('button', { 'class': 'btn p', type: 'button', text: 'Escolher essenciais', on: { click: function () { App.sheets.openEssenciais(idx); } } }),
+      h('button', { 'class': 'btn p', type: 'button', text: 'Ajustar reserva', on: { click: function () { App.sheets.openAjuste(settings); } } })));
   }
 
   // ══ Investimentos: a segunda ficha do caderno (só o admin) ═══════════════════════════════════════════
