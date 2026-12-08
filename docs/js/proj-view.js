@@ -110,6 +110,27 @@
     var lv = null;
     tl.forEach(function (p) { if (p.live && !lv) lv = p; });
     if (lv) main.appendChild(h('p', { 'class': 'ajuda', style: 'padding:6px 16px 0', text: F.monthShort(lv.month) + ' parte do saldo que a 99Pay informou (dado de ' + F.whenShort(new Date(lv.live.asOf).toISOString()) + '): saldo lido + o que falta receber − o que falta pagar. Os meses seguintes partem desse saldo.' }));
+
+    // reserva de emergência (a mesma conta da aba ANÁLISE da planilha): quantos meses de saídas o saldo do mês atual cobre
+    (function () {
+      var cur = F.currentMonth(), t12 = E.timeline(idx, settings, cur, 12), r = E.reserva(t12, t12[0] ? t12[0].saldo : null);
+      main.appendChild(h('div', { 'class': 'secao' }, h('h2', { text: 'Reserva de emergência' })));
+      if (!r.base) { main.appendChild(h('p', { 'class': 'ajuda', style: 'padding:0 16px', text: 'Sem saídas lançadas nos próximos 12 meses para calcular.' })); return; }
+      main.appendChild(h('p', { 'class': 'resumo-proj' }, 'Base: ', h('b', { text: F.money(r.base) }), ' por mês (média das saídas lançadas em ' + r.meses + (r.meses === 1 ? ' mês' : ' meses') + ', de ' + F.monthShort(cur) + ' em diante). ',
+        r.saldo == null ? 'Saldo de ' + F.monthShort(cur) + ' ainda não calculado.' : 'Saldo de ' + F.monthShort(cur) + ': ' + F.money(r.saldo) + '.'));
+      var rb = h('tbody');
+      r.linhas.forEach(function (l) {
+        rb.appendChild(h('tr', null,
+          h('td', null, h('div', { 'class': 'cel', text: l.meses + ' meses' })),
+          h('td', null, h('div', { 'class': 'cel', text: F.money(l.meta, { bare: true }) })),
+          h('td', null, h('div', { 'class': 'cel' + (l.ok === false ? ' neg-txt' : ''), text: l.ok === null ? '—' : (l.ok ? 'Atingida' : 'Faltam ' + F.money(l.falta)) }))));
+      });
+      main.appendChild(h('table', { 'class': 'tabela' },
+        h('caption', { text: 'Reserva de emergência' }),
+        h('thead', null, h('tr', null, h('th', { scope: 'col', text: 'Prazo' }), h('th', { scope: 'col', text: 'Meta (R$)' }), h('th', { scope: 'col', text: 'Situação' }))),
+        rb));
+      main.appendChild(h('p', { 'class': 'ajuda', style: 'padding:6px 16px 0', text: 'Conta só o que está lançado: meses sem lançamento não entram na média.' }));
+    })();
   }
 
   // ══ Investimentos: a segunda ficha do caderno (só o admin) ═══════════════════════════════════════════

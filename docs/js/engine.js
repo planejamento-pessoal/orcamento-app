@@ -388,6 +388,22 @@
     return { min: min, minMonth: minMonth, firstNeg: firstNeg, firstLow: firstLow, last: last };
   }
 
+  // ── reserva de emergência (a parte "RESERVA DE EMERGÊNCIA" da aba ANÁLISE da planilha) ─────────────
+  // Base = média mensal das saídas LANÇADAS nos meses de `tl` (meses sem nenhuma saída não entram na média).
+  // Para cada prazo (3 a 12 meses): meta = base × meses; falta = quanto o saldo do primeiro mês ainda não cobre.
+  // Só junta números que as telas já mostram (timeline); nada novo é lido do banco.
+  function reserva(tl, saldo) {
+    var soma = 0, n = 0, i, base, linhas = [], k, meta;
+    for (i = 0; i < tl.length; i++) { if (tl[i].saidas > 0) { soma += tl[i].saidas; n++; } }
+    if (!n) return { base: null, meses: 0, saldo: saldo == null ? null : saldo, linhas: [] };
+    base = Math.round(soma / n);
+    for (k = 3; k <= 12; k++) {
+      meta = base * k;
+      linhas.push({ meses: k, meta: meta, falta: saldo == null ? null : Math.max(0, meta - saldo), ok: saldo == null ? null : saldo >= meta });
+    }
+    return { base: base, meses: n, saldo: saldo == null ? null : saldo, linhas: linhas };
+  }
+
   // ── relatórios ─────────────────────────────────────────────────────────
   // Só juntam, num objeto simples, as MESMAS contas que as abas Mês (monthView + timeline) e Projeção (timeline + summarize)
   // já mostram: nenhum número é calculado aqui por conta própria, então o relatório nunca discorda da tela.
@@ -719,7 +735,7 @@
     isCarry: isCarry, isCarryItem: isCarryItem, isCarryMonth: isCarryMonth, carryAt: carryAt,
     isLive: function (idx, month) { return liveAt(idx, mi(month)); },
     liveOf: function (idx) { return idx.live ? { month: ms(idx.live.m), cents: idx.live.cents, asOf: idx.live.asOf } : null; },
-    monthView: monthView, totalsAt: totalsAt, timeline: timeline, statusOf: statusOf, summarize: summarize,
+    monthView: monthView, totalsAt: totalsAt, timeline: timeline, statusOf: statusOf, summarize: summarize, reserva: reserva,
     monthReport: monthReport, periodReport: periodReport,
     planEdit: planEdit, planSettle: planSettle, planCarryAuto: planCarryAuto, planCarry: planCarry, newOps: newOps,
     splitInstallments: splitInstallments, expandSpec: expandSpec, withSims: withSims,

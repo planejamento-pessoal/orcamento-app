@@ -405,3 +405,29 @@ test('marcas: simulação e cenário ignoram as marcas (só valores contam)', ()
   assert.deepEqual(com.sim, sem.sim);
   assert.deepEqual(E.newOps(), { item: null, upsertRates: [], deleteRates: [], upsertEntries: [], deleteEntries: [], addSettled: [], deleteSettled: [], replaced: 0 });
 });
+
+test('reserva de emergência: base é a média das saídas lançadas; meta, falta e atingida', () => {
+  const tl = [{ month: '2026-12-01', saidas: 300000 }, { month: '2027-01-01', saidas: 0 }, { month: '2027-02-01', saidas: 100000 }];
+  const r = E.reserva(tl, 650000);
+  assert.equal(r.base, 200000);          // 2 meses com saída: (3000 + 1000) / 2
+  assert.equal(r.meses, 2);
+  assert.equal(r.linhas.length, 10);     // 3 a 12 meses
+  assert.deepEqual(r.linhas[0], { meses: 3, meta: 600000, falta: 0, ok: true });
+  assert.deepEqual(r.linhas[1], { meses: 4, meta: 800000, falta: 150000, ok: false });
+  assert.equal(r.linhas[9].meta, 2400000);
+});
+
+test('reserva de emergência: sem saídas não inventa base; sem saldo não afirma nada', () => {
+  assert.equal(E.reserva([{ saidas: 0 }, { saidas: 0 }], 1000).base, null);
+  assert.deepEqual(E.reserva([], 1000).linhas, []);
+  const r = E.reserva([{ saidas: 1000 }], null);
+  assert.equal(r.saldo, null);
+  assert.equal(r.linhas[0].ok, null);
+  assert.equal(r.linhas[0].falta, null);
+});
+
+test('reserva de emergência: saldo negativo falta a meta inteira mais o negativo', () => {
+  const r = E.reserva([{ saidas: 100000 }], -50000);
+  assert.equal(r.linhas[0].falta, 350000);
+  assert.equal(r.linhas[0].ok, false);
+});
