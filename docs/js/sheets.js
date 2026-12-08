@@ -5,7 +5,7 @@
    ════════════════════════════════════════════════════════════════════════ */
 (function (App) {
   'use strict';
-  var d = App.dom, F = App.fmt, E = window.Engine, h = d.h;
+  var d = App.dom, F = App.fmt, E = window.Engine, D = App.data, h = d.h;
 
   var TIPO_TXT = { conta: 'Conta', cartao: 'Cartão', parcela: 'Parcelado', renda: 'Renda', outro: 'Outro' };
   function typeText(item) { return TIPO_TXT[item.type] || 'Item'; }
@@ -400,5 +400,50 @@
     return App.data.createItem(item, rates, []);
   }
 
-  App.sheets = { openLaunch: openLaunch, openNew: openNew, createFromSpec: createFromSpec, typeText: typeText, monthField: monthField };
+  function openEssenciais(idx) {
+    var itens = idx.items.filter(function (i) { return i.kind === 'saida' && i.active !== false && !E.isCarry(idx, i); })
+      .sort(function (a, b) { return a.name < b.name ? -1 : a.name > b.name ? 1 : 0; });
+    var linhas = itens.map(function (i) { return { item: i, row: d.checkRow(i.name, !!i.essential) }; });
+    var err = h('p', { 'class': 'erro-txt', role: 'alert', hidden: true });
+    var rec;
+    var save = h('button', { 'class': 'btn primario', type: 'button', text: 'Salvar', on: { click: function () {
+      var mud = linhas.filter(function (l) { return l.row.box.checked !== !!l.item.essential; });
+      if (!mud.length) { rec.close(); return; }
+      save.disabled = true; err.hidden = true;
+      mud.reduce(function (p, l) { return p.then(function (ok) { return ok === false ? ok : D.updateItem(l.item.id, { essential: l.row.box.checked }).then(function (r) { if (!r.ok) { err.textContent = r.error; err.hidden = false; return false; } return true; }); }); }, Promise.resolve(true))
+        .then(function (ok) { save.disabled = false; if (ok === false) return; rec.close(); App.reload(true).then(function () { d.toast('Essenciais salvos'); }); });
+    } } });
+    var cancel = h('button', { 'class': 'btn', type: 'button', text: 'Cancelar', on: { click: function () { rec.close(); } } });
+    var body = h('div', { 'class': 'bloco' }, h('p', { 'class': 'ajuda', text: 'Marque as contas que precisam ser pagas mesmo se vocês ficarem sem renda.' }), linhas.map(function (l) { return l.row.el; }), err);
+    rec = d.openSheet({ title: 'Contas essenciais', body: body, footer: [cancel, save], focus: 'none' });
+  }
+
+  function openAjuste(settings) {
+    var food = d.moneyInput(E.cents(settings.reserve_food || 0), { 'aria-label': 'Alimentação por mês' });
+    var saved = d.moneyInput(E.cents(settings.reserve_saved || 0), { 'aria-label': 'Já guardado' });
+    var meses = d.segmented([3, 6, 9, 12].map(function (n) { return { v: String(n), t: String(n) }; }), String(settings.reserve_target_months || 6), function () {}, 'Meses de reserva');
+    var prazo = d.segmented([12, 24, 36].map(function (n) { return { v: String(n), t: String(n) }; }), String(settings.reserve_deadline_months || 24), function () {}, 'Prazo para guardar');
+    var err = h('p', { 'class': 'erro-txt', role: 'alert', hidden: true });
+    var rec;
+    var save = h('button', { 'class': 'btn primario', type: 'button', text: 'Salvar', on: { click: function () {
+      var f = F.parseMoney(food.value.trim() === '' ? '0' : food.value), s = F.parseMoney(saved.value.trim() === '' ? '0' : saved.value);
+      if (isNaN(f) || f < 0 || isNaN(s) || s < 0) { err.textContent = 'Digite valores de zero para cima, assim: 1.234,56'; err.hidden = false; return; }
+      save.disabled = true; err.hidden = true;
+      D.saveSettings({ reserve_food: f / 100, reserve_saved: s / 100, reserve_target_months: Number(meses.get()), reserve_deadline_months: Number(prazo.get()) }).then(function (r) {
+        save.disabled = false;
+        if (!r.ok) { err.textContent = r.error; err.hidden = false; return; }
+        rec.close(); App.reload(true).then(function () { d.toast('Reserva salva'); });
+      });
+    } } });
+    var cancel = h('button', { 'class': 'btn', type: 'button', text: 'Cancelar', on: { click: function () { rec.close(); } } });
+    var body = h('div', { 'class': 'bloco' },
+      d.field('Alimentação por mês (mercado, açougue)', food, 'Entra na base mesmo que hoje seja paga com VR/VA: sem renda, o VR/VA também para.'),
+      d.field('Já guardado para a reserva', saved, 'Só o dinheiro separado só para emergência.'),
+      h('div', { 'class': 'campo' }, h('span', { 'class': 'rot', text: 'Meses de reserva' }), meses.el),
+      h('div', { 'class': 'campo' }, h('span', { 'class': 'rot', text: 'Chegar lá em quantos meses' }), prazo.el),
+      err);
+    rec = d.openSheet({ title: 'Ajustar a reserva', body: body, footer: [cancel, save], focus: 'none' });
+  }
+
+  App.sheets = { openEssenciais: openEssenciais, openAjuste: openAjuste, openLaunch: openLaunch, openNew: openNew, createFromSpec: createFromSpec, typeText: typeText, monthField: monthField };
 })(window.App = window.App || {});

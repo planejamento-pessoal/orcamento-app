@@ -406,28 +406,38 @@ test('marcas: simulação e cenário ignoram as marcas (só valores contam)', ()
   assert.deepEqual(E.newOps(), { item: null, upsertRates: [], deleteRates: [], upsertEntries: [], deleteEntries: [], addSettled: [], deleteSettled: [], replaced: 0 });
 });
 
-test('reserva de emergência: base é a média das saídas lançadas; meta, falta e atingida', () => {
-  const tl = [{ month: '2026-12-01', saidas: 300000 }, { month: '2027-01-01', saidas: 0 }, { month: '2027-02-01', saidas: 100000 }];
-  const r = E.reserva(tl, 650000);
-  assert.equal(r.base, 200000);          // 2 meses com saída: (3000 + 1000) / 2
-  assert.equal(r.meses, 2);
-  assert.equal(r.linhas.length, 10);     // 3 a 12 meses
-  assert.deepEqual(r.linhas[0], { meses: 3, meta: 600000, falta: 0, ok: true });
-  assert.deepEqual(r.linhas[1], { meses: 4, meta: 800000, falta: 150000, ok: false });
-  assert.equal(r.linhas[9].meta, 2400000);
+test('reserva de emergência: só itens essenciais + alimentação; meta, falta e quanto guardar por mês', () => {
+  const data = fixture();
+  data.items.find((i) => i.id === 'a').essential = true;          // aluguel: 1000 em 2026, 1100 a partir de jul/2026
+  data.items.find((i) => i.id === 'c').essential = true;          // entrada: nunca conta
+  data.items.find((i) => i.id === 'e').essential = true;          // arquivado: nunca conta
+  const idx = E.buildIndex(data);
+  const st = { reserve_food: 200, reserve_saved: 1000, reserve_target_months: 6, reserve_deadline_months: 24 };
+  const r = E.reserva(idx, st, '2026-01-01');
+  assert.deepEqual(r.itens.map((i) => i.name), ['Aluguel']);
+  assert.equal(r.itens[0].cents, Math.round((6 * 100000 + 6 * 110000) / 12));   // média jan-dez/2026 = 1050,00
+  assert.equal(r.essenciais, 105000);
+  assert.equal(r.food, 20000);
+  assert.equal(r.base, 125000);
+  assert.equal(r.saved, 100000);
+  assert.equal(r.target.meta, 750000);                           // 6 meses
+  assert.equal(r.target.falta, 650000);
+  assert.equal(r.target.ok, false);
+  assert.equal(r.target.porMes, Math.ceil(650000 / 24));
+  assert.deepEqual(r.prazos.map((p) => p.porMes), [Math.ceil(650000 / 12), Math.ceil(650000 / 24), Math.ceil(650000 / 36)]);
+  assert.deepEqual(r.linhas.map((l) => l.meses), [3, 6, 9, 12]);
 });
 
-test('reserva de emergência: sem saídas não inventa base; sem saldo não afirma nada', () => {
-  assert.equal(E.reserva([{ saidas: 0 }, { saidas: 0 }], 1000).base, null);
-  assert.deepEqual(E.reserva([], 1000).linhas, []);
-  const r = E.reserva([{ saidas: 1000 }], null);
-  assert.equal(r.saldo, null);
-  assert.equal(r.linhas[0].ok, null);
-  assert.equal(r.linhas[0].falta, null);
-});
-
-test('reserva de emergência: saldo negativo falta a meta inteira mais o negativo', () => {
-  const r = E.reserva([{ saidas: 100000 }], -50000);
-  assert.equal(r.linhas[0].falta, 350000);
-  assert.equal(r.linhas[0].ok, false);
+test('reserva de emergência: meta atingida não pede nada por mês; sem essenciais usa só a alimentação; padrões', () => {
+  const idx = E.buildIndex(fixture());
+  const r0 = E.reserva(idx, { reserve_food: 100, reserve_saved: 10000 }, '2026-01-01');
+  assert.equal(r0.alvo, 6);
+  assert.equal(r0.prazo, 24);
+  assert.equal(r0.itens.length, 0);
+  assert.equal(r0.base, 10000);
+  assert.equal(r0.target.ok, true);
+  assert.equal(r0.target.porMes, 0);
+  assert.deepEqual(r0.prazos.map((p) => p.porMes), [0, 0, 0]);
+  const r1 = E.reserva(idx, {}, '2026-01-01');
+  assert.equal(r1.base, 0);
 });
