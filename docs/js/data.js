@@ -1035,13 +1035,19 @@
     return sb.from('cdi_esperado').select('reuniao,cdi_esperado_aa,data_pesquisa').then(function (r) { return r && !r.error && Array.isArray(r.data) ? r.data : []; }, function () { return []; });
   }
 
+  // IPCA realizado (ipca_ref) e esperado por ano (ipca_esperado, pesquisa Focus): públicos, atualizados todo mês pelo banco. Falhou? listas vazias.
+  function ipcaDados() {
+    function ler(tab, cols) { return sb.from(tab).select(cols).then(function (r) { return r && !r.error && Array.isArray(r.data) ? r.data : []; }, function () { return []; }); }
+    return Promise.all([ler('ipca_ref', 'mes,var_mensal,acum_12m'), ler('ipca_esperado', 'ano,ipca_mediana,data_pesquisa')]).then(function (v) { return { ref: v[0], esp: v[1] }; });
+  }
+
   App.data = {
     store: store, configured: configured, configProblem: configProblem, problem: function () { return problem; }, init: init, explain: explain, uuid: uuid,
     getSession: getSession, openSession: openSession, wipeAll: wipeAll, profileKey: function (uid) { return PROFILE_KEY + uid; },
     onAuth: onAuth, captchaKey: captchaKey, captchaProblem: captchaProblem, signIn: signIn, signUp: signUp, signOut: signOut, resetPassword: resetPassword,
     updatePassword: updatePassword, changePassword: changePassword,
     loadProfile: loadProfile, redeem: redeem, loadAll: loadAll, readCache: readCache, clearCache: clearCache, patchCache: patchCache,
-    createItem: createItem, askAI: askAI, cdiEsperado: cdiEsperado, updateItem: updateItem, deleteItem: deleteItem, applyEdit: applyEdit, saveSettings: saveSettings, setSettled: setSettled,
+    createItem: createItem, askAI: askAI, cdiEsperado: cdiEsperado, ipcaDados: ipcaDados, updateItem: updateItem, deleteItem: deleteItem, applyEdit: applyEdit, saveSettings: saveSettings, setSettled: setSettled,
     createPurchase: createPurchase, updatePurchase: updatePurchase, deletePurchase: deletePurchase,
     loadSaldo99: loadSaldo99, readSaldo99: readSaldo99, saldo99Summary: saldo99Summary, saldo99Text: saldo99Text, saldo99Hint: saldo99Hint, saldo99Reply: saldo99Reply,
     saldoReal: saldoReal, sameSaldoReal: sameSaldoReal, markTime: markTime,

@@ -67,7 +67,7 @@ test('projeção: conta sem valor lançado diz isso, e a consulta de item inexis
 test('o envio passa pela projeção antes de chamar a IA, e só sem foto', () => {
   const i = src.indexOf('function enviar() {'), fim = src.indexOf('D.askAI(corpo)', i);
   const trecho = src.slice(i, fim);
-  assert.match(trecho, /if \(!foto\) \{\s*proj = projecaoPoupanca\(m\);/);
+  assert.match(trecho, /if \(!foto\) \{\s*proj = reajusteInflacao\(m\) \|\| projecaoPoupanca\(m\);/);
   assert.ok(trecho.indexOf('projecaoPoupanca') < trecho.indexOf('foto = null'), 'testa a foto antes de zerá-la');
 });
 
@@ -108,7 +108,7 @@ test('projeção em % do CDI: o CDI dito na frase vale; sem 99Pay não há limit
 test('o envio reaproveita a projeção anterior em ajustes com porcentagem; sem % ou sem projeção antes, segue para a IA', () => {
   const i = src.indexOf('function enviar() {'), fim = src.indexOf('D.askAI(corpo)', i);
   const trecho = src.slice(i, fim);
-  assert.match(trecho, /if \(proj\) ultimaProj = m;/);
+  assert.match(trecho, /if \(proj && !\/\^Reajuste de \/\.test\(proj\)\) ultimaProj = m;/);
   assert.match(trecho, /else if \(ultimaProj && \/\\d\\s\*%\/\.test\(m\)\) proj = projecaoPoupanca\(m \+ ' ' \+ ultimaProj\)/);
   const p = carregar(CARRO);
   assert.equal(p('Taxa de 110% do CDI aa'), null);                                        // sozinha não é projeção
