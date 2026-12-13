@@ -1,0 +1,80 @@
+'use strict';
+// "Se eu guardar a conta X todo mês, quanto terei em dez/2027, com juros?" é uma PROJEÇÃO calculada no app (sem IA).
+// Antes a IA pequena tratava como consulta e o chat respondia "Total de 12/2026 a 12/2027: R$ 0,00".
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const src = fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 'account-view.js'), 'utf8');
+const E = require('../docs/js/engine.js');
+
+function carregar(data, hoje) {
+  const a = src.indexOf('  // "Se eu guardar a conta X'), b = src.indexOf('  // Resumo agregado para a análise');
+  const idx = E.buildIndex(data);
+  const ctx = { E, F: { currentMonth: () => hoje || '2026-12' }, App: { index: () => idx, state: { data } },
+    brl: (c) => 'R$ ' + (c / 100).toFixed(2), mesBR: (m) => m.slice(5, 7) + '/' + m.slice(0, 4), out: null };
+  vm.runInNewContext(src.slice(a, b) + '\nout = projecaoPoupanca;', ctx);
+  return ctx.out;
+}
+const item = (id, name, kind, extra) => Object.assign({ id, name, kind, active: true, recurring: true, start_month: '2026-01-01', end_month: null, due_day: null }, extra);
+const DATA = {
+  items: [item('car', 'GUARDAR CARRO', 'saida'), item('luz', 'Enel', 'saida'), item('sal', 'Salário', 'entrada')],
+  rates: [{ item_id: 'car', from_month: '2026-01-01', amount: 100 }, { item_id: 'luz', from_month: '2026-01-01', amount: 50 }, { item_id: 'sal', from_month: '2026-01-01', amount: 1000 }],
+  entries: [], settled: [], settings: {},
+};
+
+test('projeção: valor do carro todo mês de 12/2026 a 12/2027, com juros compostos (padrão 0,5% ao mês)', () => {
+  const p = carregar(DATA);
+  const r = p('Caso consiga transferir o valor do carro todos os meses para o cofrinho da 99pay, quanto terei em dezembro 2027 guardado já contando com mínimo de juros?');
+  assert.match(r, /GUARDAR CARRO/);
+  assert.match(r, /13 meses/);
+  assert.match(r, /Total guardado: R\$ 1300\.00/);
+  let bal = 0; for (let i = 0; i < 13; i++) bal = Math.round(bal * 1.005) + 10000;
+  assert.ok(r.includes('R$ ' + (bal / 100).toFixed(2)), r);
+  assert.match(r, /0,5% ao mês/);
+  assert.match(r, /uma taxa baixa de propósito/);
+  assert.ok(!/Enel/.test(r) && !/Salário/.test(r), 'só a conta citada entra');
+});
+
+test('projeção: a taxa dita na frase vale (ao mês ou ao ano) e some o aviso da taxa padrão', () => {
+  const p = carregar(DATA);
+  const m = p('se eu guardar o carro todo mês até 12/2027 a 1% ao mês, quanto rende?');
+  let bal = 0; for (let i = 0; i < 13; i++) bal = Math.round(bal * 1.01) + 10000;
+  assert.ok(m.includes('R$ ' + (bal / 100).toFixed(2)), m);
+  assert.ok(!/taxa baixa/.test(m));
+  const a = p('guardar o carro todo mês até dez/2027 a 12% ao ano com juros');
+  const r = Math.pow(1.12, 1 / 12) - 1; let b2 = 0; for (let i = 0; i < 13; i++) b2 = Math.round(b2 * (1 + r)) + 10000;
+  assert.ok(a.includes('R$ ' + (b2 / 100).toFixed(2)), a);
+});
+
+test('projeção: frases que não são desse tipo seguem para a IA (retorna null)', () => {
+  const p = carregar(DATA);
+  assert.equal(p('quanto gastei em novembro?'), null);
+  assert.equal(p('quanto gastei com o carro em novembro?'), null);                      // sem "guardar" nem "juros"
+  assert.equal(p('guardar o carro todo mês com juros'), null);                           // sem mês final
+  assert.equal(p('guardar o ônibus todo mês até 12/2027 com juros'), null);             // nenhuma conta com esse nome
+  assert.equal(p('guardar o carro com juros até 11/2026'), null);                        // mês final já passou
+});
+
+test('projeção: conta sem valor lançado diz isso, e a consulta de item inexistente não dá R$ 0,00 solto', () => {
+  const vazio = { items: [item('car', 'GUARDAR CARRO', 'saida', { start_month: '2030-01-01' })], rates: [{ item_id: 'car', from_month: '2030-01-01', amount: 100 }], entries: [], settled: [], settings: {} };
+  assert.match(carregar(vazio)('guardar o carro todo mês até 12/2027 com juros'), /Não achei valor lançado/);
+  assert.match(src, /Não achei nenhuma conta com/);
+});
+
+test('o envio passa pela projeção antes de chamar a IA, e só sem foto', () => {
+  const i = src.indexOf('function enviar() {'), fim = src.indexOf('D.askAI(corpo)', i);
+  const trecho = src.slice(i, fim);
+  assert.match(trecho, /var proj = foto \? null : projecaoPoupanca\(m\);/);
+  assert.ok(trecho.indexOf('projecaoPoupanca') < trecho.indexOf('foto = null'), 'testa a foto antes de zerá-la');
+});
+
+test('projeção: no empate de nome, vale a conta que repete (não o gasto avulso)', () => {
+  const d = JSON.parse(JSON.stringify(DATA));
+  d.items.push(item('avu', 'Enfeite para Carro', 'saida', { recurring: false, start_month: null }));
+  d.entries.push({ item_id: 'avu', month: '2027-03-01', amount: 999 });
+  const r = carregar(d)('guardar o carro todo mês até 12/2027 com juros');
+  assert.match(r, /Guardando GUARDAR CARRO todo mês/);
+  assert.match(r, /Total guardado: R\$ 1300\.00/);
+});
