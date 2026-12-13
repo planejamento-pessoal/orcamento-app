@@ -372,7 +372,7 @@ test('app.js: toda mudança na leitura (e todo carregamento de dados) passa por 
   assert.equal([...a.matchAll(/state\.data = null;/g)].length >= 5, true);
 });
 
-test('app.js: a versão é 1.10.1 e o saldo lido nunca vira parte da cópia do aparelho (cache.data)', () => {
+test('app.js: a versão é 1.10.2 e o saldo lido nunca vira parte da cópia do aparelho (cache.data)', () => {
   const a = read('docs', 'js', 'app.js');
   assert.match(a, /App\.version = '1\.10\.1';/);
   const cache = a.indexOf('state.data = cache.data');
