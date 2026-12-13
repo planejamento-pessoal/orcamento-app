@@ -66,7 +66,7 @@ test('projeção: conta sem valor lançado diz isso, e a consulta de item inexis
 test('o envio passa pela projeção antes de chamar a IA, e só sem foto', () => {
   const i = src.indexOf('function enviar() {'), fim = src.indexOf('D.askAI(corpo)', i);
   const trecho = src.slice(i, fim);
-  assert.match(trecho, /var proj = foto \? null : projecaoPoupanca\(m\);/);
+  assert.match(trecho, /if \(!foto\) \{\s*proj = projecaoPoupanca\(m\);/);
   assert.ok(trecho.indexOf('projecaoPoupanca') < trecho.indexOf('foto = null'), 'testa a foto antes de zerá-la');
 });
 
@@ -77,4 +77,39 @@ test('projeção: no empate de nome, vale a conta que repete (não o gasto avuls
   const r = carregar(d)('guardar o carro todo mês até 12/2027 com juros');
   assert.match(r, /Guardando GUARDAR CARRO todo mês/);
   assert.match(r, /Total guardado: R\$ 1300\.00/);
+});
+
+const CARRO = { items: [item('car', 'GUARDAR CARRO', 'saida')], rates: [{ item_id: 'car', from_month: '2026-01-01', amount: 1854.58 }], entries: [], settled: [], settings: {} };
+const PERGUNTA = 'Caso consiga transferir o valor do carro todos os meses para o cofrinho da 99pay, quanto terei em dezembro 2027 guardado?';
+
+test('projeção com 110% do CDI na 99Pay: sem limite, com o limite de R$ 5.000 (acima, 80%) e a faixa do imposto', () => {
+  const r = carregar(CARRO)(PERGUNTA + ' No app da 99pay consta 110% do CDI, refaça a conta');
+  assert.match(r, /Total guardado: R\$ 24109\.54/);
+  assert.match(r, /110% do CDI \(CDI 13,65% ao ano em 03\/12\/2026, o que dá 15,11% ao ano\)/);
+  assert.match(r, /R\$ 25892\.22 \(rendimento R\$ 1782\.68\)/);       // sem limite
+  assert.match(r, /só até R\$ 5000\.00 guardados nos cofrinhos; acima disso, 80% do CDI/);
+  assert.match(r, /R\$ 25576\.22 \(rendimento R\$ 1466\.68\)/);        // com o limite
+  assert.match(r, /entre R\$ 25246\.22 e R\$ 25319\.55/);               // 22,5% e 17,5% de IR sobre o rendimento
+  assert.match(r, /até 31\/12\/2026/);
+  assert.match(r, /soma de todos os seus cofrinhos/);
+});
+
+test('projeção em % do CDI: o CDI dito na frase vale; sem 99Pay não há limite de R$ 5.000', () => {
+  const p = carregar(CARRO);
+  const r = p('guardar o carro todo mês até 12/2027 a 100% do cdi, com CDI de 10%');
+  assert.match(r, /100% do CDI \(CDI 10% ao ano, o que dá 10% ao ano\)/);
+  assert.ok(!/só até R\$ 5000/.test(r));
+  const d = Math.pow(1.1, 1 / 252) - 1, anual = Math.pow(1 + d, 252) - 1, rm = Math.pow(1 + anual, 1 / 12) - 1;
+  let b = 0; for (let i = 0; i < 13; i++) b = Math.round(b + b * rm) + 185458;
+  assert.ok(r.includes('R$ ' + (b / 100).toFixed(2)), r);
+});
+
+test('o envio reaproveita a projeção anterior em ajustes com porcentagem; sem % ou sem projeção antes, segue para a IA', () => {
+  const i = src.indexOf('function enviar() {'), fim = src.indexOf('D.askAI(corpo)', i);
+  const trecho = src.slice(i, fim);
+  assert.match(trecho, /if \(proj\) ultimaProj = m;/);
+  assert.match(trecho, /else if \(ultimaProj && \/\\d\\s\*%\/\.test\(m\)\) proj = projecaoPoupanca\(m \+ ' ' \+ ultimaProj\)/);
+  const p = carregar(CARRO);
+  assert.equal(p('Taxa de 110% do CDI aa'), null);                                        // sozinha não é projeção
+  assert.match(p('Taxa de 110% do CDI aa ' + PERGUNTA), /110% do CDI/);                  // junto da pergunta anterior é
 });

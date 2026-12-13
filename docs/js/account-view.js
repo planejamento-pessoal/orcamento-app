@@ -502,16 +502,25 @@
   // aplicado ao saldo antes de cada depósito (conta conservadora). Sem taxa na frase usa 0,5% ao mês, baixo de propósito.
   var MESES_ABREV = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
   var TAXA_PADRAO = 0.005;
+  // Referências de mercado (a pesquisa é de 03 a 09/12/2026; mudam a cada Copom: a pessoa pode dizer outro CDI na frase).
+  // CDI 13,65% a.a.; 99Pay: cofrinho paga 110% do CDI só até R$ 5.000 guardados (acima, 80%); lucro sem IR/IOF só até 31/12/2026.
+  var REF = { cdi: 0.1365, data: '03/12/2026', selic: 0.1375, limite: 500000, pctAcima: 0.8, pctCofrinho: 1.1 };
   function semAcento(t) { return String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
+  function pctBR(x) { return (x * 100).toFixed(2).replace('.', ',').replace(/,?0+$/, ''); }
+  // taxa MENSAL de "pct × CDI": o CDI rende por dia útil (252 por ano); pct × taxa do dia, composta, dá o ano; depois vira mês.
+  function taxaCdiMensal(cdiAnual, pct) {
+    var dia = Math.pow(1 + cdiAnual, 1 / 252) - 1, ano = Math.pow(1 + pct * dia, 252) - 1;
+    return Math.pow(1 + ano, 1 / 12) - 1;
+  }
   function projecaoPoupanca(msg) {
     var t = semAcento(msg);
-    if (!/(guard|transfer|poup|cofrinho|deposit|aplic)/.test(t) || !/(juro|rend|render|rentab)/.test(t)) return null;
+    if (!/(guard|transfer|poup|cofrinho|deposit|aplic)/.test(t) || !/(juro|rend|render|rentab|cdi)/.test(t)) return null;
     var fim = null, mm = /\b(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)[a-z]*\.?\s*(?:de|\/)?\s*(20\d\d)\b/.exec(t), n2 = /\b(\d{1,2})\s*\/\s*(20\d\d)\b/.exec(t);
     if (mm) fim = mm[2] + '-' + ('0' + (MESES_ABREV.indexOf(mm[1]) + 1)).slice(-2);
     else if (n2 && +n2[1] >= 1 && +n2[1] <= 12) fim = n2[2] + '-' + ('0' + n2[1]).slice(-2);
     var ini = F.currentMonth();
     if (!fim || E.mi(fim) < E.mi(ini) || E.mi(fim) - E.mi(ini) > 120) return null;
-    var idx = App.index(), skip = idx.carry || null, palavras = t.split(/[^a-z0-9]+/).filter(function (w) { return w.length >= 4 && !/^(todo|todos|mes|meses|valor|conta|total|cofrinho|guardar|transferir|poupar|juros|minimo|quanto|terei|guardado|contando|dezembro|janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|99pay|caso|consiga|ainda|para|essa|esse|deste|desta|ate|com)$/.test(w); });
+    var idx = App.index(), skip = idx.carry || null, palavras = t.split(/[^a-z0-9]+/).filter(function (w) { return w.length >= 4 && !/^(todo|todos|mes|meses|valor|conta|total|cofrinho|guardar|transferir|poupar|juros|minimo|quanto|terei|guardado|contando|dezembro|janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|99pay|caso|consiga|ainda|para|essa|esse|deste|desta|ate|com|taxa|refaca|verifique|fico|ficarei|consta|aplicativo|app)$/.test(w); });
     var melhor = 0, achados = [];
     App.state.data.items.forEach(function (it) {
       if (it.kind !== 'saida' || it.active === false || (skip && it.id === skip.id)) return;
@@ -523,24 +532,43 @@
     if (!achados.length) return null;
     var fixos = achados.filter(function (i) { return i.recurring; });   // empate: "guardar todo mês" fala da conta que repete, não de um gasto avulso do mesmo nome
     if (fixos.length) achados = fixos;
+    var cdi = null, tc = /\bcdi\s*(?:de|a|em|esta em|ta em)?\s*(\d{1,2}(?:[.,]\d+)?)\s*%/.exec(t), pc = /(\d{2,3}(?:[.,]\d+)?)\s*%\s*(?:do|de)\s*cdi/.exec(t);
+    var cofrinho = /(99\s*pay|cofrinho)/.test(t), pct = null;
+    if (pc) pct = parseFloat(pc[1].replace(',', '.')) / 100; else if (/\bcdi\b/.test(t) && cofrinho) pct = REF.pctCofrinho;
+    var cdiAno = tc ? parseFloat(tc[1].replace(',', '.')) / 100 : REF.cdi;
     var tx = /(\d+(?:[.,]\d+)?)\s*%\s*(?:ao|a)\s*(mes|ano|\.?m\b|\.?a\b)/.exec(t), r = TAXA_PADRAO, custom = false;
-    if (tx) {
+    if (tx && !pc) {
       var v = parseFloat(tx[1].replace(',', '.')) / 100;
       r = /^(ano|\.?a)$/.test(tx[2]) ? Math.pow(1 + v, 1 / 12) - 1 : v; custom = true;
     }
-    var bal = 0, dep = 0, meses = 0, m;
+    var valores = [], dep = 0, meses = 0, m;
     for (m = E.mi(ini); m <= E.mi(fim); m++) {
       var c = 0; achados.forEach(function (it) { c += E.amountAt(idx, it, m).cents; });
-      bal = Math.round(bal * (1 + r)) + c; dep += c; meses++;
+      valores.push(c); dep += c; meses++;
     }
     var nomes = achados.map(function (i) { return i.name; }).join(' + ');
     if (!dep) return 'Não achei valor lançado para ' + nomes + ' de ' + mesBR(ini) + ' a ' + mesBR(fim) + '.';
-    var pct = (r * 100).toFixed(2).replace('.', ',').replace(/,?0+$/, '');
-    return 'Guardando ' + nomes + ' todo mês, de ' + mesBR(ini) + ' a ' + mesBR(fim) + ' (' + meses + ' meses):\n' +
-      'Total guardado: ' + brl(dep) + '.\n' +
-      'Com juros de ' + pct + '% ao mês: ' + brl(bal) + ' (rendimento ' + brl(bal - dep) + ').\n' +
-      (custom ? '' : 'Usei ' + pct + '% ao mês, uma taxa baixa de propósito. Diga a sua (ex.: "a 0,8% ao mês" ou "10% ao ano") para refazer.\n') +
-      'O valor de cada mês é o que está lançado hoje no app; o rendimento real do Cofrinho pode ser diferente.';
+    function simular(juros) { var bal = 0; valores.forEach(function (c) { bal = Math.round(bal + juros(bal)) + c; }); return bal; }
+    var cab = 'Guardando ' + nomes + ' todo mês, de ' + mesBR(ini) + ' a ' + mesBR(fim) + ' (' + meses + ' meses):\nTotal guardado: ' + brl(dep) + '.\n';
+    if (pct === null) {
+      var bal0 = simular(function (b) { return b * r; }), p0 = pctBR(r);
+      return cab + 'Com juros de ' + p0 + '% ao mês: ' + brl(bal0) + ' (rendimento ' + brl(bal0 - dep) + ').\n' +
+        (custom ? '' : 'Usei ' + p0 + '% ao mês, uma taxa baixa de propósito. Diga a sua (ex.: "a 0,8% ao mês", "10% ao ano" ou "110% do CDI") para refazer.\n') +
+        'O valor de cada mês é o que está lançado hoje no app; o rendimento real do Cofrinho pode ser diferente.';
+    }
+    // rendimento em % do CDI
+    var rp = taxaCdiMensal(cdiAno, pct), ra = taxaCdiMensal(cdiAno, REF.pctAcima), anualP = Math.pow(1 + rp, 12) - 1;
+    var bruto = simular(function (b) { return b * rp; });
+    var txt = cab + 'Com ' + pctBR(pct) + '% do CDI (CDI ' + pctBR(cdiAno) + '% ao ano' + (tc ? '' : ' em ' + REF.data) + ', o que dá ' + pctBR(anualP) + '% ao ano), sem limite de valor e antes do imposto: ' + brl(bruto) + ' (rendimento ' + brl(bruto - dep) + ').\n';
+    var liq = bruto;
+    if (cofrinho && Math.abs(pct - REF.pctCofrinho) < 1e-9) {
+      liq = simular(function (b) { return Math.min(b, REF.limite) * rp + Math.max(b - REF.limite, 0) * ra; });
+      txt += 'Mas a 99Pay paga ' + pctBR(pct) + '% só até ' + brl(REF.limite) + ' guardados nos cofrinhos; acima disso, ' + pctBR(REF.pctAcima) + '% do CDI. Com esse limite: ' + brl(liq) + ' (rendimento ' + brl(liq - dep) + ').\n' +
+        'O limite vale para a soma de todos os seus cofrinhos: o que você já guarda neles para outras finalidades ocupa parte dos ' + brl(REF.limite) + ', e o resultado piora.\n';
+    }
+    txt += 'Imposto: a 99Pay informa lucro sem IR e sem IOF só até 31/12/2026. Depois disso, se valer a tabela regressiva (22,5% a 17,5% sobre o rendimento, nesse prazo), o total fica entre ' + brl(dep + Math.round((liq - dep) * 0.775)) + ' e ' + brl(dep + Math.round((liq - dep) * 0.825)) + '.\n' +
+      'Conta feita com o CDI constante (ele muda a cada reunião do Copom) e com o valor que está lançado hoje no app para cada mês. É estimativa, não promessa de ganho.';
+    return txt;
   }
 
   // Resumo agregado para a análise (CHAT): só totais por mês e por item dos próximos/últimos meses. Nada de nomes de pessoas ou contas.
@@ -586,10 +614,16 @@
       b.appendChild(ok); b.appendChild(no); selo(b, prov);
     }
 
+    var ultimaProj = null;   // última pergunta de projeção, para ajustes como "e a 110% do CDI?"
     function enviar() {
       var m = txt.value.trim(); if (!m && !foto) return;
       add('eu', m || '(foto)'); txt.value = ''; env.disabled = true;
-      var proj = foto ? null : projecaoPoupanca(m);
+      var proj = null;
+      if (!foto) {
+        proj = projecaoPoupanca(m);
+        if (proj) ultimaProj = m;
+        else if (ultimaProj && /\d\s*%/.test(m)) proj = projecaoPoupanca(m + ' ' + ultimaProj);   // ajuste da conta anterior ("e a 110% do CDI?"): a frase nova vem primeiro e vale
+      }
       if (proj) { env.disabled = false; hist.push({ papel: 'eu', texto: m }); var bp = add('ia', proj); bp.appendChild(el('div', 'ia-selo', 'Calculado pelo app, sem IA')); hist.push({ papel: 'ia', texto: proj.slice(0, 300) }); return; }
       var corpo = { mensagem: m, provedor: sel.value === 'auto' ? undefined : sel.value, historico: hist.slice(-6), contexto: /analis|dica|compar|economiz|resum|por que|sugest|maior|menor|mais cara|mais caro|mais barat|qual conta|quais/i.test(m) ? contexto() : undefined, imagem: foto || undefined };
       foto = null; btnCam.textContent = '📷'; hist.push({ papel: 'eu', texto: m });
