@@ -13,8 +13,9 @@ function carregar(data, hoje) {
   const a = src.indexOf('  // "Se eu guardar a conta X'), b = src.indexOf('  // Resumo agregado para a análise');
   const idx = E.buildIndex(data);
   const ctx = { E, F: { currentMonth: () => hoje || '2026-12' }, App: { index: () => idx, state: { data } },
-    brl: (c) => 'R$ ' + (c / 100).toFixed(2), mesBR: (m) => m.slice(5, 7) + '/' + m.slice(0, 4), out: null };
-  vm.runInNewContext(src.slice(a, b) + '\nout = projecaoPoupanca;', ctx);
+    brl: (c) => 'R$ ' + (c / 100).toFixed(2), mesBR: (m) => m.slice(5, 7) + '/' + m.slice(0, 4), out: null, set: null };
+  vm.runInNewContext(src.slice(a, b) + '\nout = projecaoPoupanca; set = function (l) { curva = montarCurva(l); };', ctx);
+  ctx.out.setCurva = ctx.set;
   return ctx.out;
 }
 const item = (id, name, kind, extra) => Object.assign({ id, name, kind, active: true, recurring: true, start_month: '2026-01-01', end_month: null, due_day: null }, extra);
@@ -112,4 +113,40 @@ test('o envio reaproveita a projeção anterior em ajustes com porcentagem; sem 
   const p = carregar(CARRO);
   assert.equal(p('Taxa de 110% do CDI aa'), null);                                        // sozinha não é projeção
   assert.match(p('Taxa de 110% do CDI aa ' + PERGUNTA), /110% do CDI/);                  // junto da pergunta anterior é
+});
+
+const CURVA = [
+  { reuniao: 'R8/2026', cdi_esperado_aa: 13.65, data_pesquisa: '2026-12-04' }, { reuniao: 'R1/2027', cdi_esperado_aa: 13.65, data_pesquisa: '2026-12-04' },
+  { reuniao: 'R5/2027', cdi_esperado_aa: 13.4, data_pesquisa: '2026-12-04' }, { reuniao: 'R7/2027', cdi_esperado_aa: 12.9, data_pesquisa: '2026-12-04' },
+  { reuniao: 'LIXO', cdi_esperado_aa: 99, data_pesquisa: '2026-12-04' }, { reuniao: 'R9/2027', cdi_esperado_aa: 10, data_pesquisa: '2026-12-04' },
+];
+const MSG_CDI = PERGUNTA + ' No app da 99pay consta 110% do CDI, refaça a conta';
+
+test('com a curva do CDI esperado: taxa muda mês a mês, texto cita a pesquisa e o CDI do fim do período', () => {
+  const p = carregar(CARRO);
+  const semCurva = p(MSG_CDI);
+  p.setCurva(CURVA);
+  const r = p(MSG_CDI);
+  assert.match(r, /CDI esperado pelo mercado, pesquisa Focus de 04\/12\/2026: 13,65% ao ano hoje e 12,9% ao fim do período/);
+  assert.match(r, /a curva do CDI esperado/);
+  const val = (t) => Number(/sem limite de valor e antes do imposto: R\$ ([\d.]+)/.exec(t)[1]);
+  assert.ok(val(r) < val(semCurva), 'CDI caindo rende menos que CDI constante');
+  assert.ok(val(r) > 24109.54);
+});
+
+test('curva: CDI dito na frase vale mais que a curva; entradas inválidas (reunião 9, texto) são ignoradas; curva vazia = constante', () => {
+  const p = carregar(CARRO);
+  p.setCurva(CURVA);
+  const r = p(MSG_CDI + ' com CDI de 10%');
+  assert.ok(!/CDI esperado pelo mercado/.test(r));
+  assert.match(r, /CDI 10% ao ano/);
+  p.setCurva([{ reuniao: 'R9/2027', cdi_esperado_aa: 10, data_pesquisa: '2026-12-04' }]);
+  assert.match(p(MSG_CDI), /CDI 13,65% ao ano em 03\/12\/2026/);
+});
+
+test('o chat carrega a curva ao abrir e o dado vem de data.js sem service_role', () => {
+  assert.match(src, /function abrirChat\(\) \{ D\.cdiEsperado\(\)\.then/);
+  const d = fs.readFileSync(path.join(__dirname, '..', 'docs', 'js', 'data.js'), 'utf8');
+  assert.match(d, /sb\.from\('cdi_esperado'\)\.select\('reuniao,cdi_esperado_aa,data_pesquisa'\)/);
+  assert.match(d, /cdiEsperado: cdiEsperado/);
 });

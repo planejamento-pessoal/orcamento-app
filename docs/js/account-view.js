@@ -505,6 +505,20 @@
   // Referências de mercado (a pesquisa é de 03 a 09/12/2026; mudam a cada Copom: a pessoa pode dizer outro CDI na frase).
   // CDI 13,65% a.a.; 99Pay: cofrinho paga 110% do CDI só até R$ 5.000 guardados (acima, 80%); lucro sem IR/IOF só até 31/12/2026.
   var REF = { cdi: 0.1365, data: '03/12/2026', selic: 0.1375, limite: 500000, pctAcima: 0.8, pctCofrinho: 1.1 };
+  // Curva do CDI esperado (Focus), carregada do banco quando o chat abre. Mês aproximado de cada reunião do Copom (R1..R8): jan, mar, mai, jun, jul, set, nov, dez.
+  var curva = null, MES_REUNIAO = [1, 3, 5, 6, 7, 9, 11, 12];
+  function montarCurva(lista) {
+    var pts = [], dataPesq = '';
+    (lista || []).forEach(function (x) {
+      var m = /^R(\d)\/(20\d\d)$/.exec(String(x.reuniao)), v = Number(x.cdi_esperado_aa);
+      if (!m || +m[1] < 1 || +m[1] > 8 || !isFinite(v) || v <= 0 || v >= 60) return;
+      pts.push({ mi: E.mi(m[2] + '-' + ('0' + MES_REUNIAO[+m[1] - 1]).slice(-2)), cdi: v / 100, nome: x.reuniao });
+      if (x.data_pesquisa && String(x.data_pesquisa) > dataPesq) dataPesq = String(x.data_pesquisa);
+    });
+    pts.sort(function (a, b) { return a.mi - b.mi; });
+    return pts.length ? { pts: pts, data: dataPesq } : null;
+  }
+  function cdiNoMes(c, mi, padrao) { var v = padrao; c.pts.forEach(function (p) { if (p.mi <= mi) v = p.cdi; }); return v; }
   function semAcento(t) { return String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
   function pctBR(x) { return (x * 100).toFixed(2).replace('.', ',').replace(/,?0+$/, ''); }
   // taxa MENSAL de "pct × CDI": o CDI rende por dia útil (252 por ano); pct × taxa do dia, composta, dá o ano; depois vira mês.
@@ -548,7 +562,7 @@
     }
     var nomes = achados.map(function (i) { return i.name; }).join(' + ');
     if (!dep) return 'Não achei valor lançado para ' + nomes + ' de ' + mesBR(ini) + ' a ' + mesBR(fim) + '.';
-    function simular(juros) { var bal = 0; valores.forEach(function (c) { bal = Math.round(bal + juros(bal)) + c; }); return bal; }
+    function simular(juros) { var bal = 0; valores.forEach(function (c, i) { bal = Math.round(bal + juros(bal, i)) + c; }); return bal; }
     var cab = 'Guardando ' + nomes + ' todo mês, de ' + mesBR(ini) + ' a ' + mesBR(fim) + ' (' + meses + ' meses):\nTotal guardado: ' + brl(dep) + '.\n';
     if (pct === null) {
       var bal0 = simular(function (b) { return b * r; }), p0 = pctBR(r);
@@ -557,17 +571,21 @@
         'O valor de cada mês é o que está lançado hoje no app; o rendimento real do Cofrinho pode ser diferente.';
     }
     // rendimento em % do CDI
-    var rp = taxaCdiMensal(cdiAno, pct), ra = taxaCdiMensal(cdiAno, REF.pctAcima), anualP = Math.pow(1 + rp, 12) - 1;
-    var bruto = simular(function (b) { return b * rp; });
-    var txt = cab + 'Com ' + pctBR(pct) + '% do CDI (CDI ' + pctBR(cdiAno) + '% ao ano' + (tc ? '' : ' em ' + REF.data) + ', o que dá ' + pctBR(anualP) + '% ao ano), sem limite de valor e antes do imposto: ' + brl(bruto) + ' (rendimento ' + brl(bruto - dep) + ').\n';
+    var usaCurva = !tc && curva, m0 = E.mi(ini), rpL = [], raL = [];
+    valores.forEach(function (c, i) { var cd = usaCurva ? cdiNoMes(curva, m0 + i, cdiAno) : cdiAno; rpL.push(taxaCdiMensal(cd, pct)); raL.push(taxaCdiMensal(cd, REF.pctAcima)); });
+    var rp = rpL[0], anualP = Math.pow(1 + rp, 12) - 1, cdiFim = usaCurva ? cdiNoMes(curva, m0 + valores.length - 1, cdiAno) : cdiAno;
+    var bruto = simular(function (b, i) { return b * rpL[i]; });
+    var txt = cab + 'Com ' + pctBR(pct) + '% do CDI (' + (usaCurva
+      ? 'CDI esperado pelo mercado, pesquisa Focus de ' + curva.data.slice(8, 10) + '/' + curva.data.slice(5, 7) + '/' + curva.data.slice(0, 4) + ': ' + pctBR(cdiAno) + '% ao ano hoje e ' + pctBR(cdiFim) + '% ao fim do período'
+      : 'CDI ' + pctBR(cdiAno) + '% ao ano' + (tc ? '' : ' em ' + REF.data) + ', o que dá ' + pctBR(anualP) + '% ao ano') + '), sem limite de valor e antes do imposto: ' + brl(bruto) + ' (rendimento ' + brl(bruto - dep) + ').\n';
     var liq = bruto;
     if (cofrinho && Math.abs(pct - REF.pctCofrinho) < 1e-9) {
-      liq = simular(function (b) { return Math.min(b, REF.limite) * rp + Math.max(b - REF.limite, 0) * ra; });
+      liq = simular(function (b, i) { return Math.min(b, REF.limite) * rpL[i] + Math.max(b - REF.limite, 0) * raL[i]; });
       txt += 'Mas a 99Pay paga ' + pctBR(pct) + '% só até ' + brl(REF.limite) + ' guardados nos cofrinhos; acima disso, ' + pctBR(REF.pctAcima) + '% do CDI. Com esse limite: ' + brl(liq) + ' (rendimento ' + brl(liq - dep) + ').\n' +
         'O limite vale para a soma de todos os seus cofrinhos: o que você já guarda neles para outras finalidades ocupa parte dos ' + brl(REF.limite) + ', e o resultado piora.\n';
     }
     txt += 'Imposto: a 99Pay informa lucro sem IR e sem IOF só até 31/12/2026. Depois disso, se valer a tabela regressiva (22,5% a 17,5% sobre o rendimento, nesse prazo), o total fica entre ' + brl(dep + Math.round((liq - dep) * 0.775)) + ' e ' + brl(dep + Math.round((liq - dep) * 0.825)) + '.\n' +
-      'Conta feita com o CDI constante (ele muda a cada reunião do Copom) e com o valor que está lançado hoje no app para cada mês. É estimativa, não promessa de ganho.';
+      (usaCurva ? 'Conta feita com a curva do CDI esperado (o mês de cada reunião do Copom é aproximado; o futuro muda a cada pesquisa)' : 'Conta feita com o CDI constante (ele muda a cada reunião do Copom)') + ' e com o valor que está lançado hoje no app para cada mês. É estimativa, não promessa de ganho.';
     return txt;
   }
 
@@ -643,7 +661,7 @@
     [aviso, sel, log, barra, cam].forEach(function (x) { raiz.appendChild(x); });
   }
 
-  function abrirChat() { var box = h('div', { 'class': 'ia' }); montarChat(box); d.openSheet({ title: 'Chat com IA', body: box, footer: [], focus: 'none' }); }
+  function abrirChat() { D.cdiEsperado().then(function (l) { curva = montarCurva(l); }); var box = h('div', { 'class': 'ia' }); montarChat(box); d.openSheet({ title: 'Chat com IA', body: box, footer: [], focus: 'none' }); }
   App.abrirChatIA = abrirChat;   // o balão flutuante (app.js) abre o mesmo chat
 
   function iaBloco() {

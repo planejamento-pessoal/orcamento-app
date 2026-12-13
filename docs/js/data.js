@@ -1030,13 +1030,18 @@
     return !!uid && store.set(FATURA_KEY + uid, { auto: !prefs || prefs.auto !== false, links: faturaLinksOk(prefs && prefs.links) });
   }
 
+  // CDI esperado por reunião do Copom (tabela cdi_esperado, pública e sem dado pessoal; atualizada todo mês pelo banco). Falhou? devolve lista vazia.
+  function cdiEsperado() {
+    return sb.from('cdi_esperado').select('reuniao,cdi_esperado_aa,data_pesquisa').then(function (r) { return r && !r.error && Array.isArray(r.data) ? r.data : []; }, function () { return []; });
+  }
+
   App.data = {
     store: store, configured: configured, configProblem: configProblem, problem: function () { return problem; }, init: init, explain: explain, uuid: uuid,
     getSession: getSession, openSession: openSession, wipeAll: wipeAll, profileKey: function (uid) { return PROFILE_KEY + uid; },
     onAuth: onAuth, captchaKey: captchaKey, captchaProblem: captchaProblem, signIn: signIn, signUp: signUp, signOut: signOut, resetPassword: resetPassword,
     updatePassword: updatePassword, changePassword: changePassword,
     loadProfile: loadProfile, redeem: redeem, loadAll: loadAll, readCache: readCache, clearCache: clearCache, patchCache: patchCache,
-    createItem: createItem, askAI: askAI, updateItem: updateItem, deleteItem: deleteItem, applyEdit: applyEdit, saveSettings: saveSettings, setSettled: setSettled,
+    createItem: createItem, askAI: askAI, cdiEsperado: cdiEsperado, updateItem: updateItem, deleteItem: deleteItem, applyEdit: applyEdit, saveSettings: saveSettings, setSettled: setSettled,
     createPurchase: createPurchase, updatePurchase: updatePurchase, deletePurchase: deletePurchase,
     loadSaldo99: loadSaldo99, readSaldo99: readSaldo99, saldo99Summary: saldo99Summary, saldo99Text: saldo99Text, saldo99Hint: saldo99Hint, saldo99Reply: saldo99Reply,
     saldoReal: saldoReal, sameSaldoReal: sameSaldoReal, markTime: markTime,
