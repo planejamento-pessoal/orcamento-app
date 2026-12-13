@@ -489,10 +489,58 @@
       var sobra = ent - sai, per = mesBR(q.de) + (q.ate !== q.de ? ' a ' + mesBR(q.ate) : '');
       return 'Em ' + per + ': entradas ' + brl(ent) + ', saídas ' + brl(sai) + '.\n' + (sobra < 0 ? 'Falta' : 'Sobra') + ' ' + brl(Math.abs(sobra)) + ' (entradas menos saídas, sem contar o saldo que veio do mês anterior).';
     }
+    if (q.item && !nomes.length) return 'Não achei nenhuma conta com "' + q.item + '" com valor em ' + mesBR(q.de) + (q.ate !== q.de ? ' a ' + mesBR(q.ate) : '') + '. Confira o nome na aba Itens.';
     var txt = 'Total de ' + mesBR(q.de) + (q.ate !== q.de ? ' a ' + mesBR(q.ate) : '') + ': ' + brl(tot) + '.';
     if (rank && !q.item && nomes.length) txt += '\nMaior: ' + nomes[0] + ' (' + brl(linhas[nomes[0]]) + ')\nMenor: ' + nomes[nomes.length - 1] + ' (' + brl(linhas[nomes[nomes.length - 1]]) + ')';
     if (q.agrupar === 'item' || q.item) txt += '\n' + nomes.slice(0, 10).map(function (n) { return n + ': ' + brl(linhas[n]); }).join('\n');
     return txt;
+  }
+
+  // "Se eu guardar a conta X todo mês, quanto terei em dez/2027, com juros?": é uma projeção, não uma soma do que já está lançado.
+  // Resolvida AQUI, sem IA (a IA pequena a tratava como consulta e respondia R$ 0,00). Devolve null se a frase não for desse tipo.
+  // Regras: guarda o valor que cada mês tem hoje no app (E.amountAt) em cada mês, do mês atual até o mês dito; o rendimento é composto,
+  // aplicado ao saldo antes de cada depósito (conta conservadora). Sem taxa na frase usa 0,5% ao mês, baixo de propósito.
+  var MESES_ABREV = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+  var TAXA_PADRAO = 0.005;
+  function semAcento(t) { return String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
+  function projecaoPoupanca(msg) {
+    var t = semAcento(msg);
+    if (!/(guard|transfer|poup|cofrinho|deposit|aplic)/.test(t) || !/(juro|rend|render|rentab)/.test(t)) return null;
+    var fim = null, mm = /\b(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)[a-z]*\.?\s*(?:de|\/)?\s*(20\d\d)\b/.exec(t), n2 = /\b(\d{1,2})\s*\/\s*(20\d\d)\b/.exec(t);
+    if (mm) fim = mm[2] + '-' + ('0' + (MESES_ABREV.indexOf(mm[1]) + 1)).slice(-2);
+    else if (n2 && +n2[1] >= 1 && +n2[1] <= 12) fim = n2[2] + '-' + ('0' + n2[1]).slice(-2);
+    var ini = F.currentMonth();
+    if (!fim || E.mi(fim) < E.mi(ini) || E.mi(fim) - E.mi(ini) > 120) return null;
+    var idx = App.index(), skip = idx.carry || null, palavras = t.split(/[^a-z0-9]+/).filter(function (w) { return w.length >= 4 && !/^(todo|todos|mes|meses|valor|conta|total|cofrinho|guardar|transferir|poupar|juros|minimo|quanto|terei|guardado|contando|dezembro|janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|99pay|caso|consiga|ainda|para|essa|esse|deste|desta|ate|com)$/.test(w); });
+    var melhor = 0, achados = [];
+    App.state.data.items.forEach(function (it) {
+      if (it.kind !== 'saida' || it.active === false || (skip && it.id === skip.id)) return;
+      var nome = semAcento(it.name), pts = palavras.filter(function (w) { return nome.indexOf(w) >= 0; }).length;
+      if (!pts) return;
+      if (pts > melhor) { melhor = pts; achados = []; }
+      if (pts === melhor) achados.push(it);
+    });
+    if (!achados.length) return null;
+    var fixos = achados.filter(function (i) { return i.recurring; });   // empate: "guardar todo mês" fala da conta que repete, não de um gasto avulso do mesmo nome
+    if (fixos.length) achados = fixos;
+    var tx = /(\d+(?:[.,]\d+)?)\s*%\s*(?:ao|a)\s*(mes|ano|\.?m\b|\.?a\b)/.exec(t), r = TAXA_PADRAO, custom = false;
+    if (tx) {
+      var v = parseFloat(tx[1].replace(',', '.')) / 100;
+      r = /^(ano|\.?a)$/.test(tx[2]) ? Math.pow(1 + v, 1 / 12) - 1 : v; custom = true;
+    }
+    var bal = 0, dep = 0, meses = 0, m;
+    for (m = E.mi(ini); m <= E.mi(fim); m++) {
+      var c = 0; achados.forEach(function (it) { c += E.amountAt(idx, it, m).cents; });
+      bal = Math.round(bal * (1 + r)) + c; dep += c; meses++;
+    }
+    var nomes = achados.map(function (i) { return i.name; }).join(' + ');
+    if (!dep) return 'Não achei valor lançado para ' + nomes + ' de ' + mesBR(ini) + ' a ' + mesBR(fim) + '.';
+    var pct = (r * 100).toFixed(2).replace('.', ',').replace(/,?0+$/, '');
+    return 'Guardando ' + nomes + ' todo mês, de ' + mesBR(ini) + ' a ' + mesBR(fim) + ' (' + meses + ' meses):\n' +
+      'Total guardado: ' + brl(dep) + '.\n' +
+      'Com juros de ' + pct + '% ao mês: ' + brl(bal) + ' (rendimento ' + brl(bal - dep) + ').\n' +
+      (custom ? '' : 'Usei ' + pct + '% ao mês, uma taxa baixa de propósito. Diga a sua (ex.: "a 0,8% ao mês" ou "10% ao ano") para refazer.\n') +
+      'O valor de cada mês é o que está lançado hoje no app; o rendimento real do Cofrinho pode ser diferente.';
   }
 
   // Resumo agregado para a análise (CHAT): só totais por mês e por item dos próximos/últimos meses. Nada de nomes de pessoas ou contas.
@@ -541,6 +589,8 @@
     function enviar() {
       var m = txt.value.trim(); if (!m && !foto) return;
       add('eu', m || '(foto)'); txt.value = ''; env.disabled = true;
+      var proj = foto ? null : projecaoPoupanca(m);
+      if (proj) { env.disabled = false; hist.push({ papel: 'eu', texto: m }); var bp = add('ia', proj); bp.appendChild(el('div', 'ia-selo', 'Calculado pelo app, sem IA')); hist.push({ papel: 'ia', texto: proj.slice(0, 300) }); return; }
       var corpo = { mensagem: m, provedor: sel.value === 'auto' ? undefined : sel.value, historico: hist.slice(-6), contexto: /analis|dica|compar|economiz|resum|por que|sugest|maior|menor|mais cara|mais caro|mais barat|qual conta|quais/i.test(m) ? contexto() : undefined, imagem: foto || undefined };
       foto = null; btnCam.textContent = '📷'; hist.push({ papel: 'eu', texto: m });
       D.askAI(corpo).then(function (r) {
