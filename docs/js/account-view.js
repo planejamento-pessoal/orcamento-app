@@ -589,6 +589,51 @@
     return txt;
   }
 
+  // Reajuste pela inflação: "reajustar GUARDAR CARRO pela inflação" -> valor de hoje x (1 + IPCA). IPCA da frase ("subiu 10%") vale mais; sem ele, usa o oficial do ano
+  // que fechou (de janeiro a março) ou o esperado pelo mercado (Focus) para o ano corrente. Só devolve texto; nada é gravado.
+  var ipcaDados = null;
+  function itensDaFrase(t) {
+    var palavras = t.split(/[^a-z0-9]+/).filter(function (w) { return w.length >= 4 && !/^(todo|todos|mes|meses|valor|conta|total|inflacao|ipca|reajustar|reajuste|corrigir|corrigido|atualizar|aumentar|ajustar|quanto|pela|pelo|para|ano|anos|subiu|virar|devo|preciso|colocar|guardar|reserva|quando)$/.test(w); });
+    var melhor = 0, achados = [];
+    App.state.data.items.forEach(function (it) {
+      if (it.kind !== 'saida' || it.active === false) return;
+      var nome = semAcento(it.name), pts = palavras.filter(function (w) { return nome.indexOf(w) >= 0; }).length;
+      if (!pts) return;
+      if (pts > melhor) { melhor = pts; achados = []; }
+      if (pts === melhor) achados.push(it);
+    });
+    var fixos = achados.filter(function (i) { return i.recurring; });
+    return fixos.length ? fixos : achados;
+  }
+  function reajusteInflacao(msg) {
+    var t = semAcento(msg);
+    if (!/(reajust|corrig|atualiz|aument|ajust)/.test(t) || !/(inflac|ipca)/.test(t)) return null;
+    var itens = itensDaFrase(t);
+    if (!itens.length) return null;
+    var cur = F.currentMonth(), ano = +cur.slice(0, 4), mes = +cur.slice(5, 7), idx = App.index(), cents = 0;
+    itens.forEach(function (it) { cents += E.amountAt(idx, it, E.mi(cur)).cents; });
+    var nomes = itens.map(function (i) { return i.name; }).join(' + ');
+    if (!cents) return 'Não achei valor lançado para ' + nomes + ' em ' + mesBR(cur) + '.';
+    var pct = null, fonte = '', tp = /(\d+(?:[.,]\d+)?)\s*%/.exec(t), d = ipcaDados || { ref: [], esp: [] };
+    if (tp) { pct = parseFloat(tp[1].replace(',', '.')); fonte = 'IPCA de ' + pctBR(pct / 100) + '% (o que você informou)'; }
+    else {
+      var dez = null, ult = null, esp = null;
+      d.ref.forEach(function (r) { if (r.acum_12m == null) return; if (String(r.mes).slice(0, 7) === (ano - 1) + '-12') dez = r; if (!ult || String(r.mes) > String(ult.mes)) ult = r; });
+      d.esp.forEach(function (r) { if (+r.ano === ano) esp = r; });
+      var dt = function (s) { s = String(s); return s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(0, 4); };
+      if (dez && mes <= 3) { pct = Number(dez.acum_12m); fonte = 'IPCA oficial de ' + (ano - 1) + ' (IBGE, acumulado de dezembro): ' + pctBR(pct / 100) + '%'; }
+      else if (esp) {
+        pct = Number(esp.ipca_mediana);
+        fonte = 'IPCA esperado de ' + ano + ' (pesquisa Focus de ' + dt(esp.data_pesquisa) + '): ' + pctBR(pct / 100) + '%' + (ult ? '; o acumulado em 12 meses até ' + String(ult.mes).slice(5, 7) + '/' + String(ult.mes).slice(0, 4) + ' está em ' + pctBR(Number(ult.acum_12m) / 100) + '%' : '') +
+          '. O oficial de ' + ano + ' sai em janeiro de ' + (ano + 1) + ': refaça a conta nessa data';
+      } else if (ult) { pct = Number(ult.acum_12m); fonte = 'IPCA acumulado em 12 meses até ' + String(ult.mes).slice(5, 7) + '/' + String(ult.mes).slice(0, 4) + ': ' + pctBR(pct / 100) + '%'; }
+    }
+    if (pct === null || !isFinite(pct)) return 'Não tenho o IPCA carregado agora. Diga a inflação na frase (ex.: "reajustar ' + nomes + ' pela inflação de 5%").';
+    var novo = Math.round(cents * (1 + pct / 100));
+    return 'Reajuste de ' + nomes + ' pela inflação:\nHoje: ' + brl(cents) + ' por mês.\n' + fonte + '.\nValor corrigido: ' + brl(novo) + ' por mês (' + (novo >= cents ? '+' : '-') + brl(Math.abs(novo - cents)) + ').\n' +
+      'Isso só mantém o poder de compra do depósito. Se o preço do que você quer comprar sobe mais (ou menos) que o IPCA, a meta real muda. O app não alterou nada: ajuste o valor em "a partir de" no item.';
+  }
+
   // Resumo agregado para a análise (CHAT): só totais por mês e por item dos próximos/últimos meses. Nada de nomes de pessoas ou contas.
   function contexto() {
     var data = App.state.data, idx = App.index(), cur = E.mi(App.state.month), out = [], skip = idx.carry || null;
@@ -638,8 +683,8 @@
       add('eu', m || '(foto)'); txt.value = ''; env.disabled = true;
       var proj = null;
       if (!foto) {
-        proj = projecaoPoupanca(m);
-        if (proj) ultimaProj = m;
+        proj = reajusteInflacao(m) || projecaoPoupanca(m);
+        if (proj && !/^Reajuste de /.test(proj)) ultimaProj = m;
         else if (ultimaProj && /\d\s*%/.test(m)) proj = projecaoPoupanca(m + ' ' + ultimaProj);   // ajuste da conta anterior ("e a 110% do CDI?"): a frase nova vem primeiro e vale
       }
       if (proj) { env.disabled = false; hist.push({ papel: 'eu', texto: m }); var bp = add('ia', proj); bp.appendChild(el('div', 'ia-selo', 'Calculado pelo app, sem IA')); hist.push({ papel: 'ia', texto: proj.slice(0, 300) }); return; }
@@ -661,7 +706,7 @@
     [aviso, sel, log, barra, cam].forEach(function (x) { raiz.appendChild(x); });
   }
 
-  function abrirChat() { D.cdiEsperado().then(function (l) { curva = montarCurva(l); }); var box = h('div', { 'class': 'ia' }); montarChat(box); d.openSheet({ title: 'Chat com IA', body: box, footer: [], focus: 'none' }); }
+  function abrirChat() { D.cdiEsperado().then(function (l) { curva = montarCurva(l); }); D.ipcaDados().then(function (x) { ipcaDados = x; }); var box = h('div', { 'class': 'ia' }); montarChat(box); d.openSheet({ title: 'Chat com IA', body: box, footer: [], focus: 'none' }); }
   App.abrirChatIA = abrirChat;   // o balão flutuante (app.js) abre o mesmo chat
 
   function iaBloco() {
