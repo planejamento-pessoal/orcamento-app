@@ -38,6 +38,25 @@ const MIMES = ["image/jpeg", "image/png", "image/webp"];
 const LIM_JANELA_MS = 10 * 60_000, LIM_PEDIDOS = 30;
 const usos = new Map<string, number[]>();   // limite simples por pessoa (por instância; as cotas dos provedores são o limite de verdade)
 
+// Referência de mercado para contas de rendimento: CDI anualizado (Banco Central, série 4389), guardado por 6 h; se falhar, usa o último valor pesquisado.
+const CDI_FIXO = { pct: 13.65, data: "03/12/2026", fonte: "valor fixo de 03/12/2026" };
+let cdiCache: { pct: number; data: string; fonte: string; ate: number } | null = null;
+async function cdiRef(f: NonNullable<Deps["fetch"]>, agora: number): Promise<{ pct: number; data: string; fonte: string }> {
+  if (cdiCache && cdiCache.ate > agora) return cdiCache;
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 4000);
+  try {
+    const r = await f("https://api.bcb.gov.br/dados/serie/bcdata.sgs.4389/dados/ultimos/1?formato=json", { signal: ctl.signal });
+    if (r.ok) {
+      const j: Json = await r.json(), x = Array.isArray(j) ? j[0] : null, pct = Number(String(x?.valor ?? "").replace(",", "."));
+      if (x && typeof x.data === "string" && isFinite(pct) && pct > 1 && pct < 60) {
+        cdiCache = { pct, data: x.data, fonte: "Banco Central (série 4389)", ate: agora + 6 * 3600_000 };
+        return cdiCache;
+      }
+    }
+  } catch { /* usa o valor fixo */ } finally { clearTimeout(t); }
+  return CDI_FIXO;
+}
+
 // ── utilidades puras (testadas) ──────────────────────────────────────────────
 const MES = /^(\d{4})-(0[1-9]|1[0-2])$/;
 export function mesValido(s: unknown): s is string { return typeof s === "string" && MES.test(s); }
@@ -155,6 +174,7 @@ CHAT {intent,texto} (análises, dicas, comparações)
 NAO_ENTENDI {intent}
 valor em reais (número). Não invente dados ausentes: se faltar valor ou descrição, NAO_ENTENDI.`;
 }
+const REGRAS_RENDA = " Contas de rendimento: o CDI abaixo é a referência atual; 'X% do CDI' = X/100 vezes o CDI ao ano; converta para taxa mensal composta e aplique ao saldo antes de cada depósito. Cofrinho da 99Pay: 110% do CDI só até R$ 5.000 guardados (acima, 80%); lucro sem IR e sem IOF só até 31/12/2026, depois pode valer a tabela regressiva (22,5% até 180 dias, 20%, 17,5%, 15% acima de 720 dias, só sobre o ganho): trate como estimativa. Mostre as premissas e que é estimativa.";
 const PROMPT_CHAT = "Você é analista financeiro de um app de orçamento familiar. Responda em português, direto, até 180 palavras, usando SÓ os números do contexto (R$ por mês e item). Não invente valores; se faltar dado, diga. Sem markdown pesado.";
 
 // ── provedores ───────────────────────────────────────────────────────────────
@@ -293,7 +313,8 @@ export async function handle(req: Request, env: Env, deps: Deps = {}): Promise<R
         tarefa = "CHAT";   // a IA rápida achou que é análise: passa para a de raciocínio
       } else { console.log(JSON.stringify({ fn: FN, tarefa, resultado: "ia_indisponivel", t: tentadas })); return resp({ ok: false, codigo: "ia_indisponivel", diag: tentadas }, 200, cors); }   // lançamento/consulta que nenhuma IA entendeu: não vira conversa solta
     }
-    const q: Pedido = { sistema: PROMPT_CHAT, usuario: (ctx ? "Contexto:\n" + ctx + "\n\n" : "") + (hist ? hist + "\n" : "") + "Pergunta: " + c.msg, json: false, maxTok: 600 };
+    const cdi = await cdiRef(f, t0);
+    const q: Pedido = { sistema: PROMPT_CHAT + REGRAS_RENDA + " CDI atual: " + String(cdi.pct).replace(".", ",") + "% ao ano (" + cdi.fonte + ", " + cdi.data + ").", usuario: (ctx ? "Contexto:\n" + ctx + "\n\n" : "") + (hist ? hist + "\n" : "") + "Pergunta: " + c.msg, json: false, maxTok: 600 };
     const r = await rodar("CHAT", q);
     if (r) { console.log(JSON.stringify({ fn: FN, tarefa: "CHAT", prov: r.prov, t: tentadas })); return resp({ ok: true, provedor: r.prov, intent: "CHAT", texto: r.txt.trim().slice(0, 4000) }, 200, cors); }
     console.log(JSON.stringify({ fn: FN, resultado: "ia_indisponivel", t: tentadas }));
