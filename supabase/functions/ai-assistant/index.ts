@@ -58,6 +58,22 @@ async function cdiRef(f: NonNullable<Deps["fetch"]>, agora: number): Promise<{ p
 }
 
 // ── utilidades puras (testadas) ──────────────────────────────────────────────
+// CDI ESPERADO por reunião do Copom (pesquisa Focus, gravada todo mês na tabela cdi_esperado); lido com o login da própria pessoa (RLS: admin/editor). Falhou? segue sem.
+async function cdiFuturo(f: NonNullable<Deps["fetch"]>, sbUrl: string, auth: string, apikey: string): Promise<string> {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 4000);
+  try {
+    const r = await f(sbUrl + "/rest/v1/cdi_esperado?select=reuniao,cdi_esperado_aa,data_pesquisa&limit=40", { headers: { authorization: auth, apikey }, signal: ctl.signal });
+    if (!r.ok) return "";
+    const l: Json = await r.json();
+    if (!Array.isArray(l) || !l.length) return "";
+    const ord = (x: Json) => { const m = /^R(\d+)\/(\d{4})$/.exec(String(x?.reuniao)); return m ? Number(m[2]) * 100 + Number(m[1]) : 0; };
+    const v = l.filter((x: Json) => ord(x) > 0 && isFinite(Number(x?.cdi_esperado_aa))).sort((x: Json, y: Json) => ord(x) - ord(y)).slice(0, 24);
+    if (!v.length) return "";
+    return " CDI esperado pelo mercado (pesquisa Focus de " + String(v[0].data_pesquisa) + ", Selic menos 0,10; é expectativa, não garantia), por reunião do Copom: " +
+      v.map((x: Json) => x.reuniao + " " + String(Number(x.cdi_esperado_aa)).replace(".", ",") + "%").join("; ") + ". Para meses futuros use o CDI da reunião mais recente já ocorrida; as 8 reuniões do ano vão de R1 (início do ano) a R8 (dezembro).";
+  } catch { return ""; } finally { clearTimeout(t); }
+}
+
 const MES = /^(\d{4})-(0[1-9]|1[0-2])$/;
 export function mesValido(s: unknown): s is string { return typeof s === "string" && MES.test(s); }
 function mi(m: string): number { return parseInt(m.slice(0, 4), 10) * 12 + parseInt(m.slice(5, 7), 10) - 1; }
@@ -314,7 +330,8 @@ export async function handle(req: Request, env: Env, deps: Deps = {}): Promise<R
       } else { console.log(JSON.stringify({ fn: FN, tarefa, resultado: "ia_indisponivel", t: tentadas })); return resp({ ok: false, codigo: "ia_indisponivel", diag: tentadas }, 200, cors); }   // lançamento/consulta que nenhuma IA entendeu: não vira conversa solta
     }
     const cdi = await cdiRef(f, t0);
-    const q: Pedido = { sistema: PROMPT_CHAT + REGRAS_RENDA + " CDI atual: " + String(cdi.pct).replace(".", ",") + "% ao ano (" + cdi.fonte + ", " + cdi.data + ").", usuario: (ctx ? "Contexto:\n" + ctx + "\n\n" : "") + (hist ? hist + "\n" : "") + "Pergunta: " + c.msg, json: false, maxTok: 600 };
+    const fut = await cdiFuturo(f, sbUrl, auth, apikey);
+    const q: Pedido = { sistema: PROMPT_CHAT + REGRAS_RENDA + " CDI atual: " + String(cdi.pct).replace(".", ",") + "% ao ano (" + cdi.fonte + ", " + cdi.data + ")." + fut, usuario: (ctx ? "Contexto:\n" + ctx + "\n\n" : "") + (hist ? hist + "\n" : "") + "Pergunta: " + c.msg, json: false, maxTok: 600 };
     const r = await rodar("CHAT", q);
     if (r) { console.log(JSON.stringify({ fn: FN, tarefa: "CHAT", prov: r.prov, t: tentadas })); return resp({ ok: true, provedor: r.prov, intent: "CHAT", texto: r.txt.trim().slice(0, 4000) }, 200, cors); }
     console.log(JSON.stringify({ fn: FN, resultado: "ia_indisponivel", t: tentadas }));
