@@ -74,6 +74,32 @@ async function cdiFuturo(f: NonNullable<Deps["fetch"]>, sbUrl: string, auth: str
   } catch { return ""; } finally { clearTimeout(t); }
 }
 
+// IPCA (inflação): realizado por mês (tabela ipca_ref, IBGE via Banco Central) e esperado por ano (ipca_esperado, pesquisa Focus), lidos com o login da pessoa. Falhou? segue sem.
+async function ipcaFuturo(f: NonNullable<Deps["fetch"]>, sbUrl: string, auth: string, apikey: string): Promise<string> {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 4000);
+  const pt = (n: number) => String(Math.round(n * 100) / 100).replace(".", ",") + "%";
+  try {
+    const h = { authorization: auth, apikey };
+    const [a, b] = await Promise.all([
+      f(sbUrl + "/rest/v1/ipca_ref?select=mes,var_mensal,acum_12m&order=mes.desc&limit=14", { headers: h, signal: ctl.signal }),
+      f(sbUrl + "/rest/v1/ipca_esperado?select=ano,ipca_mediana,data_pesquisa&order=ano.asc&limit=8", { headers: h, signal: ctl.signal }),
+    ]);
+    const ref: Json = a.ok ? await a.json() : [], esp: Json = b.ok ? await b.json() : [];
+    const r = Array.isArray(ref) ? ref.filter((x: Json) => /^\d{4}-\d{2}/.test(String(x?.mes)) && isFinite(Number(x?.var_mensal))) : [];
+    const e = Array.isArray(esp) ? esp.filter((x: Json) => /^20\d\d$/.test(String(x?.ano)) && isFinite(Number(x?.ipca_mediana))) : [];
+    if (!r.length && !e.length) return "";
+    let s = " INFLAÇÃO (IPCA, IBGE/Banco Central).";
+    if (r.length) {
+      const u = r[0], ac = Number(u.acum_12m);
+      s += " Último mês divulgado " + String(u.mes).slice(5, 7) + "/" + String(u.mes).slice(0, 4) + ": " + pt(Number(u.var_mensal)) + (isFinite(ac) && u.acum_12m !== null ? ", acumulado em 12 meses " + pt(ac) : "") + ".";
+      const dez = r.filter((x: Json) => String(x.mes).slice(5, 7) === "12" && x.acum_12m !== null && isFinite(Number(x.acum_12m)));
+      if (dez.length) s += " Fechamento de dezembro/" + String(dez[0].mes).slice(0, 4) + ": " + pt(Number(dez[0].acum_12m)) + ".";
+    }
+    if (e.length) s += " IPCA esperado pelo mercado (pesquisa Focus de " + String(e[0].data_pesquisa) + "; é expectativa, não garantia): " + e.map((x: Json) => x.ano + " " + pt(Number(x.ipca_mediana))).join("; ") + ".";
+    return s + " Para reajustar um valor mensal pela inflação: novo valor = valor atual x (1 + IPCA/100); use o IPCA que a pessoa disser, senão o oficial do ano que fechou (de janeiro a março) ou o esperado do ano corrente. Corrigir pelo IPCA só mantém o poder de compra do depósito; o preço do que se quer comprar pode variar diferente. O IPCA de dezembro sai em meados de janeiro.";
+  } catch { return ""; } finally { clearTimeout(t); }
+}
+
 const MES = /^(\d{4})-(0[1-9]|1[0-2])$/;
 export function mesValido(s: unknown): s is string { return typeof s === "string" && MES.test(s); }
 function mi(m: string): number { return parseInt(m.slice(0, 4), 10) * 12 + parseInt(m.slice(5, 7), 10) - 1; }
@@ -330,8 +356,8 @@ export async function handle(req: Request, env: Env, deps: Deps = {}): Promise<R
       } else { console.log(JSON.stringify({ fn: FN, tarefa, resultado: "ia_indisponivel", t: tentadas })); return resp({ ok: false, codigo: "ia_indisponivel", diag: tentadas }, 200, cors); }   // lançamento/consulta que nenhuma IA entendeu: não vira conversa solta
     }
     const cdi = await cdiRef(f, t0);
-    const fut = await cdiFuturo(f, sbUrl, auth, apikey);
-    const q: Pedido = { sistema: PROMPT_CHAT + REGRAS_RENDA + " CDI atual: " + String(cdi.pct).replace(".", ",") + "% ao ano (" + cdi.fonte + ", " + cdi.data + ")." + fut, usuario: (ctx ? "Contexto:\n" + ctx + "\n\n" : "") + (hist ? hist + "\n" : "") + "Pergunta: " + c.msg, json: false, maxTok: 600 };
+    const [fut, inf] = await Promise.all([cdiFuturo(f, sbUrl, auth, apikey), ipcaFuturo(f, sbUrl, auth, apikey)]);
+    const q: Pedido = { sistema: PROMPT_CHAT + REGRAS_RENDA + " CDI atual: " + String(cdi.pct).replace(".", ",") + "% ao ano (" + cdi.fonte + ", " + cdi.data + ")." + fut + inf, usuario: (ctx ? "Contexto:\n" + ctx + "\n\n" : "") + (hist ? hist + "\n" : "") + "Pergunta: " + c.msg, json: false, maxTok: 600 };
     const r = await rodar("CHAT", q);
     if (r) { console.log(JSON.stringify({ fn: FN, tarefa: "CHAT", prov: r.prov, t: tentadas })); return resp({ ok: true, provedor: r.prov, intent: "CHAT", texto: r.txt.trim().slice(0, 4000) }, 200, cors); }
     console.log(JSON.stringify({ fn: FN, resultado: "ia_indisponivel", t: tentadas }));
