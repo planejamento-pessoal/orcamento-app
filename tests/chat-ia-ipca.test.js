@@ -64,3 +64,32 @@ test('o chat tenta o reajuste antes da projeção e carrega o IPCA ao abrir; sem
   assert.match(d, /ler\('ipca_ref', 'mes,var_mensal,acum_12m'\)/);
   assert.match(d, /ipcaDados: ipcaDados/);
 });
+
+function carregar2(data, hoje) {
+  const a = src.indexOf('  // "Se eu guardar a conta X'), b = src.indexOf('  // Resumo agregado para a análise');
+  const idx = E.buildIndex(data);
+  const ctx = { E, F: { currentMonth: () => hoje || '2026-12' }, App: { index: () => idx, state: { data } },
+    brl: (c) => 'R$ ' + (c / 100).toFixed(2), mesBR: (m) => m.slice(5, 7) + '/' + m.slice(0, 4), r: null, a: null };
+  vm.runInNewContext(src.slice(a, b) + '\nr = reajusteInflacao; a = pedidoAplicar; setI = function (x) { ipcaDados = x; };', ctx);
+  return ctx;
+}
+
+test('depois do reajuste, "deixar o valor a partir de janeiro 2027" devolve item, mês e valor; só grava no toque', () => {
+  const c = carregar2(DATA);
+  assert.equal(c.a('deixar o valor de guardar o carro a partir de janeiro 2027 já atualizado'), null);   // sem reajuste antes
+  c.r('a inflação subiu 10%, reajustar guardar carro pela inflação');
+  const ap = c.a('Deixar o valor de guardar o carro a partir de janeiro 2027 já atualizado');
+  assert.equal(ap.item.id, 'car'); assert.equal(ap.month, '2027-01'); assert.equal(ap.cents, 204004);
+  const ap2 = c.a('O item guardar carro, já deixar ele com novo valor');
+  assert.equal(ap2.month, '2027-01');                                                                   // sem mês: janeiro do ano que vem
+  const ap3 = c.a('aplicar R$ 1.950,00 em fevereiro');
+  assert.equal(ap3.cents, 195000); assert.equal(ap3.month, '2027-02');
+  assert.equal(c.a('reajustar guardar carro pela inflação'), null);                                     // pedido de reajuste não é de gravar
+  const ops = E.planEdit(DATA, ap.item, ap.month, ap.cents, 'adiante');
+  assert.deepEqual(ops.upsertRates, [{ from_month: '2027-01-01', amount: 204004 }]);
+});
+
+test('o chat confirma antes de gravar (applyEdit só no botão)', () => {
+  assert.match(src, /var proj = null, ap = foto \? null : pedidoAplicar\(m\);/);
+  assert.match(src, /ok\.onclick = function \(\) \{\s*ok\.disabled = no\.disabled = true;\s*D\.applyEdit\(ap\.item\.id, ops\)/);
+});
