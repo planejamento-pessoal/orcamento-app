@@ -7,7 +7,7 @@ var TOKEN = 'COLE_AQUI_A_SENHA_SHEET_SYNC_TOKEN';
 var ABA = 'ORÇAMENTO';
 var LINHA_TITULO = 7;      // linha dos títulos das colunas
 var PRIMEIRA = 8;          // primeira linha de mês (abr./2026)
-var ULTIMA = 16;           // última linha de mês (dez./2026)
+var ULTIMA = 23;           // última linha de mês (jun./2027); linhas que não são mês (ex.: TOTAL ANO) são puladas
 var MAX_NOVAS = 3;         // no máximo 3 colunas criadas por vez
 var MESES = ['jan.','fev.','mar.','abr.','mai.','jun.','jul.','ago.','set.','out.','nov.','dez.'];
 
@@ -30,6 +30,7 @@ function diaDoTitulo_(t) {
   var m = norma_(t).match(/\bVENC\s*(\d+)\b/);
   return m ? Number(m[1]) : null;
 }
+function ehMes_(r) { return /^[a-zç]{3}\.\/\d{4}$/i.test(String(r).trim()); }
 function letra_(n) {
   var s = '';
   while (n > 0) { var r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); }
@@ -125,7 +126,8 @@ function criarColuna_(aba, it) {
   }
   aba.getRange(LINHA_TITULO, origem, ULTIMA - LINHA_TITULO + 2, 1)
      .copyTo(aba.getRange(LINHA_TITULO, pos, ULTIMA - LINHA_TITULO + 2, 1));
-  aba.getRange(PRIMEIRA, pos, ULTIMA - PRIMEIRA + 1, 1).clearContent();
+  var rot = aba.getRange(PRIMEIRA, 1, ULTIMA - PRIMEIRA + 1, 1).getDisplayValues();
+  for (var q = 0; q < rot.length; q++) if (ehMes_(rot[q][0])) aba.getRange(PRIMEIRA + q, pos).clearContent();
   var tit = String(it.nome).trim();
   if (it.kind === 'saida' && it.due_day) tit += '\nVenc ' + it.due_day;
   aba.getRange(LINHA_TITULO, pos).setValue(tit);
@@ -137,7 +139,9 @@ function refazerSomas_(aba) {
   var s = secoes_(aba);
   var tS = letra_(s.totS), fimS = letra_(s.totS - 1);
   var iniE = letra_(s.primE), fimE = letra_(s.totM - 1);
+  var rot = aba.getRange(PRIMEIRA, 1, ULTIMA - PRIMEIRA + 1, 1).getDisplayValues();
   for (var r = PRIMEIRA; r <= ULTIMA; r++) {
+    if (!ehMes_(rot[r - PRIMEIRA][0])) continue;   // pula a linha TOTAL ANO
     aba.getRange(tS + r).setFormula('=SUM(B' + r + ':' + fimS + r + ')');
     aba.getRange(letra_(s.totM) + r).setFormula('=SUM(' + iniE + r + ':' + fimE + r + ')-' + tS + r);
   }
