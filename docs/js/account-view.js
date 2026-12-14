@@ -591,7 +591,7 @@
 
   // Reajuste pela inflação: "reajustar GUARDAR CARRO pela inflação" -> valor de hoje x (1 + IPCA). IPCA da frase ("subiu 10%") vale mais; sem ele, usa o oficial do ano
   // que fechou (de janeiro a março) ou o esperado pelo mercado (Focus) para o ano corrente. Só devolve texto; nada é gravado.
-  var ipcaDados = null;
+  var ipcaDados = null, ultimoReajuste = null;
   function itensDaFrase(t) {
     var palavras = t.split(/[^a-z0-9]+/).filter(function (w) { return w.length >= 4 && !/^(todo|todos|mes|meses|valor|conta|total|inflacao|ipca|reajustar|reajuste|corrigir|corrigido|atualizar|aumentar|ajustar|quanto|pela|pelo|para|ano|anos|subiu|virar|devo|preciso|colocar|guardar|reserva|quando)$/.test(w); });
     var melhor = 0, achados = [];
@@ -630,8 +630,29 @@
     }
     if (pct === null || !isFinite(pct)) return 'Não tenho o IPCA carregado agora. Diga a inflação na frase (ex.: "reajustar ' + nomes + ' pela inflação de 5%").';
     var novo = Math.round(cents * (1 + pct / 100));
+    ultimoReajuste = itens.length === 1 ? { item: itens[0], cents: novo } : null;
     return 'Reajuste de ' + nomes + ' pela inflação:\nHoje: ' + brl(cents) + ' por mês.\n' + fonte + '.\nValor corrigido: ' + brl(novo) + ' por mês (' + (novo >= cents ? '+' : '-') + brl(Math.abs(novo - cents)) + ').\n' +
       'Isso só mantém o poder de compra do depósito. Se o preço do que você quer comprar sobe mais (ou menos) que o IPCA, a meta real muda. O app não alterou nada: ajuste o valor em "a partir de" no item.';
+  }
+
+  // "Deixar o valor a partir de janeiro 2027 já atualizado": depois de um reajuste, devolve o que gravar (item, mês, valor). A gravação só acontece no toque em Confirmar.
+  var MESES_ABREV = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+  function pedidoAplicar(msg) {
+    if (!ultimoReajuste) return null;
+    var t = semAcento(msg);
+    if (/(inflac|ipca)/.test(t)) return null;
+    if (!/(deix|aplic|atualiz|coloc|grav|ajust|troc|mud|lanc|fix)/.test(t) || !/(valor|novo|reajust|corrig|a partir|jan|ano que vem|r\$)/.test(t)) return null;
+    var cur = F.currentMonth(), ano = +cur.slice(0, 4), mes = +cur.slice(5, 7), alvo = null;
+    var mm = /\b(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)(?:eiro|ereiro|co|il|io|ho|osto|embro|ubro)?\b\.?\s*(?:de|\/)?\s*(20\d\d)?/.exec(t);
+    if (mm) {
+      var n = MESES_ABREV.indexOf(mm[1]) + 1, a = mm[2] ? +mm[2] : (n > mes ? ano : ano + 1);
+      alvo = a + '-' + (n < 10 ? '0' : '') + n;
+    } else alvo = (ano + 1) + '-01';
+    if (E.mi(alvo) <= E.mi(cur) && !mm) alvo = (ano + 1) + '-01';
+    var cents = ultimoReajuste.cents, rs = /r\$\s*(\d{1,3}(?:\.\d{3})*,\d{2}|\d+(?:,\d{1,2})?)/.exec(t);
+    if (rs) cents = Math.round(parseFloat(rs[1].replace(/\./g, '').replace(',', '.')) * 100);
+    if (!(cents > 0)) return null;
+    return { item: ultimoReajuste.item, month: alvo, cents: cents };
   }
 
   // Resumo agregado para a análise (CHAT): só totais por mês e por item dos próximos/últimos meses. Nada de nomes de pessoas ou contas.
@@ -677,11 +698,28 @@
       b.appendChild(ok); b.appendChild(no); selo(b, prov);
     }
 
+    function cartaoReajuste(ap) {
+      var ops; try { ops = E.planEdit(App.state.data, ap.item, ap.month, ap.cents, 'adiante'); } catch (e) { add('ia', 'Não consegui preparar essa troca de valor.'); return; }
+      var b = add('ia', 'Deixar ' + ap.item.name + ' em ' + brl(ap.cents) + ' por mês a partir de ' + F.monthLong(ap.month) + ', valendo para os meses seguintes' + (ops.replaced ? ' (substitui ' + ops.replaced + ' valor(es) já lançado(s) depois dessa data)' : '') + '.');
+      var ok = el('button', 'ia-ok', 'Confirmar valor'), no = el('button', 'ia-no', 'Cancelar');
+      ok.onclick = function () {
+        ok.disabled = no.disabled = true;
+        D.applyEdit(ap.item.id, ops).then(function (r) {
+          ok.remove(); no.remove();
+          b.appendChild(el('div', 'ia-selo', r && r.ok ? 'Gravado.' : 'Não gravou: ' + ((r && r.error) || 'erro')));
+          if (r && r.ok) { ultimoReajuste = null; App.reload(true); }
+        });
+      };
+      no.onclick = function () { ok.remove(); no.remove(); b.appendChild(el('div', 'ia-selo', 'Cancelado.')); };
+      b.appendChild(ok); b.appendChild(no); b.appendChild(el('div', 'ia-selo', 'Calculado pelo app, sem IA'));
+    }
+
     var ultimaProj = null;   // última pergunta de projeção, para ajustes como "e a 110% do CDI?"
     function enviar() {
       var m = txt.value.trim(); if (!m && !foto) return;
       add('eu', m || '(foto)'); txt.value = ''; env.disabled = true;
-      var proj = null;
+      var proj = null, ap = foto ? null : pedidoAplicar(m);
+      if (ap) { env.disabled = false; hist.push({ papel: 'eu', texto: m }); cartaoReajuste(ap); return; }
       if (!foto) {
         proj = reajusteInflacao(m) || projecaoPoupanca(m);
         if (proj && !/^Reajuste de /.test(proj)) ultimaProj = m;
