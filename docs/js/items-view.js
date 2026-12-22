@@ -51,7 +51,7 @@
     items.forEach(function (it) {
       var cur = E.amountAt(idx, it, E.mi(month));
       ul.appendChild(h('li', null, h('button', {
-        'class': 'linha' + (it.active === false ? ' apagada' : ''), type: 'button',
+        'class': 'linha' + (it.kind === 'entrada' ? ' ent' : '') + (it.active === false ? ' apagada' : ''), type: 'button',
         on: { click: function () { App.sheets.openLaunch(it.id, month); } }
       },
         h('span', { 'class': 'dia' }, it.due_day ? [h('span', { 'class': 'sr', text: 'vence dia ' }), String(it.due_day)] : null),

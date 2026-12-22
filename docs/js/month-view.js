@@ -105,7 +105,7 @@
     var verbo = it.kind === 'entrada' ? 'recebido' : 'pago';
     // Sem aria-label: o nome acessível vem do texto que se vê (mais "vence dia" e "R$"
     // escondidos), então quem usa comando de voz pode dizer o que está lendo na tela.
-    var btn = h('button', { 'class': 'linha', type: 'button', on: { click: function () { App.sheets.openLaunch(it.id, month); } } },
+    var btn = h('button', { 'class': 'linha' + (it.kind === 'entrada' ? ' ent' : ''), type: 'button', on: { click: function () { App.sheets.openLaunch(it.id, month); } } },
       h('span', { 'class': 'dia' }, it.due_day ? [h('span', { 'class': 'sr', text: 'vence dia ' }), String(it.due_day)] : null),
       h('span', { 'class': 'nome' }, h('span', { 'class': 'nome-txt', text: it.name }), meta ? h('span', { 'class': 'meta', text: meta }) : null),
       h('span', { 'class': 'valor' + (real ? ' real' : '') }, h('span', { 'class': 'sr', text: 'R$ ' }), F.money(line.cents, { bare: true }),
@@ -157,7 +157,7 @@
     var meta = c.live ? 'Saldo lido da 99Pay' + (info && info.old ? ' (desatualizado)' : '') + '. Toque para ler de novo'
       : c.real ? 'Saldo real que você lançou. O previsto era ' + F.money(c.auto) : 'Sobra de ' + F.monthName(c.prev) + ', automática';
     var open = c.live ? function () { App.saldo99Read('manual'); } : function () { App.sheets.openLaunch(it.id, month); };
-    var btn = h('button', { 'class': 'linha', type: 'button', on: { click: open } },
+    var btn = h('button', { 'class': 'linha ent', type: 'button', on: { click: open } },
       h('span', { 'class': 'dia' }),
       h('span', { 'class': 'nome' }, h('span', { 'class': 'nome-txt', text: it.name }), h('span', { 'class': 'meta', text: meta })),
       h('span', { 'class': 'valor' + (c.real ? ' real' : '') + (c.cents < 0 ? ' neg-txt' : '') }, h('span', { 'class': 'sr', text: 'R$ ' }), F.money(c.cents, { bare: true }),
