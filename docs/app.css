@@ -18,7 +18,8 @@
   --folha-2: #F4F8F0;        /* papel mais claro: campos, barra inferior, painéis */
   --regua: #C4D3BD;          /* linhas finas */
   --regua-forte: #738E6C;    /* linhas fortes e bordas de campo (3:1 sobre o papel) */
-  --margem: #D79A92;         /* filete vermelho da coluna do dia */
+  --margem: #D79A92;         /* filete vermelho da coluna do dia (saídas) */
+  --margem-ent: #7DB889;     /* o mesmo filete em verde, no mesmo tom (entradas) */
   --tinta: #14241A;
   --tinta-2: #3E5446;
   --tinta-3: #566C5E;
@@ -42,7 +43,7 @@
   color-scheme: light;
 }
 :root[data-theme="dark"] {
-  --folha: #0E1912; --folha-2: #15251B; --regua: #2A3F31; --regua-forte: #58775F; --margem: #86443D;
+  --folha: #0E1912; --folha-2: #15251B; --regua: #2A3F31; --regua-forte: #58775F; --margem: #86443D; --margem-ent: #2C623B;
   --tinta: #E3EDDD; --tinta-2: #B5C8B8; --tinta-3: #93AA9A;
   --azul: #8FB4F4; --serie: #4D8EE8; --azul-fundo: #1E3354; --sobre-azul: #0E1912;
   --vermelho: #FF9C92; --vermelho-fundo: #4A211D; --sobre-vermelho: #2B0A07;
@@ -53,7 +54,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --folha: #0E1912; --folha-2: #15251B; --regua: #2A3F31; --regua-forte: #58775F; --margem: #86443D;
+    --folha: #0E1912; --folha-2: #15251B; --regua: #2A3F31; --regua-forte: #58775F; --margem: #86443D; --margem-ent: #2C623B;
     --tinta: #E3EDDD; --tinta-2: #B5C8B8; --tinta-3: #93AA9A;
     --azul: #8FB4F4; --serie: #4D8EE8; --azul-fundo: #1E3354; --sobre-azul: #0E1912;
     --vermelho: #FF9C92; --vermelho-fundo: #4A211D; --sobre-vermelho: #2B0A07;
@@ -192,6 +193,7 @@ h1, h2, h3, p { margin: 0; }
   font-size: 19px; font-weight: 500; color: var(--tinta-2); font-variant-numeric: tabular-nums;
   border-right: 3px double var(--margem);
 }
+.linha.ent .dia { border-right-color: var(--margem-ent); }
 .linha .nome { display: block; padding: 9px 12px; font-size: 18px; font-weight: 500; line-height: 1.2; align-self: center; }
 .linha .meta { display: block; margin-top: 2px; font-size: 14px; font-weight: 400; color: var(--tinta-3); }
 .linha .valor { display: flex; align-items: center; padding: 0 16px 0 8px; font-size: 19px; font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums; }
