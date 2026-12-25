@@ -153,10 +153,11 @@
   // No mês em que vale o saldo lido da 99Pay (c.live) a linha mostra esse saldo e o toque faz uma leitura nova:
   // digitar um valor aqui não adiantaria, porque neste mês o saldo vem do banco.
   function carrySection(c, month, info) {
-    var it = c.item;
-    var meta = c.live ? 'Saldo lido da 99Pay' + (info && info.old ? ' (desatualizado)' : '') + '. Toque para ler de novo'
+    var it = c.item, digitado = c.live && App.saldoDigitado();
+    var meta = c.live && digitado ? 'Saldo da 99Pay digitado por você. Para mudar, use a chave abaixo.' : c.live ? 'Saldo lido da 99Pay' + (info && info.old ? ' (desatualizado)' : '') + '. Toque para ler de novo'
       : c.real ? 'Saldo real que você lançou. O previsto era ' + F.money(c.auto) : 'Sobra de ' + F.monthName(c.prev) + ', automática';
     var open = c.live ? function () { App.saldo99Read('manual'); } : function () { App.sheets.openLaunch(it.id, month); };
+    if (digitado && c.live) open = function () { var el = document.querySelector('[data-saldo99]'); if (el) el.scrollIntoView(); };
     var btn = h('button', { 'class': 'linha ent', type: 'button', on: { click: open } },
       h('span', { 'class': 'dia' }),
       h('span', { 'class': 'nome' }, h('span', { 'class': 'nome-txt', text: it.name }), h('span', { 'class': 'meta', text: meta })),
@@ -180,26 +181,26 @@
     return parts.length ? 'Marcado depois dessa leitura: ' + parts.join(' e ') + '. Segue em "A pagar" / "A receber" até o banco atualizar o saldo; depois disso a sobra não muda.' : '';
   }
   function liveExtrato(L, info, chip, saldoCls, month) {
-    var late = lateText(L);
+    var late = lateText(L), digitado = App.saldoDigitado();
     return h('section', { 'class': 'extrato', 'aria-label': 'Resumo de ' + F.monthLong(month) },
       h('div', { 'class': 'ex-linha ex-veio' },
-        h('span', { text: 'Saldo na 99Pay' }),
+        h('span', { text: digitado ? 'Saldo na 99Pay (digitado)' : 'Saldo na 99Pay' }),
         h('span', { 'class': 'v' + (L.cents < 0 ? ' neg-txt' : ''), text: F.money(L.cents) })),
-      h('div', { 'class': 'ex-falta' }, h('span', { text: (info.old ? 'Desatualizado: dado de ' : 'dado de ') + info.when + ' (' + info.ago + ')' })),
+      h('div', { 'class': 'ex-falta' }, h('span', { text: (digitado ? 'digitado em ' : info.old ? 'Desatualizado: dado de ' : 'dado de ') + info.when + ' (' + info.ago + ')' })),
       h('div', { 'class': 'ex-linha' }, h('span', { text: 'A receber' + itens(L.nReceber) }), h('span', { 'class': 'v', text: F.money(L.receber) })),
       h('div', { 'class': 'ex-linha' }, h('span', { text: 'A pagar' + itens(L.nPagar) }), h('span', { 'class': 'v', text: F.money(L.pagar) })),
       h('div', { 'class': 'ex-saldo' },
         h('span', { 'class': 'rot', text: 'Sobra prevista no fim do mês' }),
         h('span', { 'class': 'v' + saldoCls, text: F.money(L.sobra) })),
       chip,
-      info.old ? h('p', { 'class': 'ajuda', text: 'O dado da 99Pay tem mais de 30 horas, então a sobra pode estar defasada. Toque em "Ler agora" mais abaixo.' }) : null,
+      info.old && !digitado ? h('p', { 'class': 'ajuda', text: 'O dado da 99Pay tem mais de 30 horas, então a sobra pode estar defasada. Toque em "Ler agora" mais abaixo.' }) : null,
       late ? h('p', { 'class': 'ajuda', text: late }) : null);
   }
   // Quando foi o dado da 99Pay que está valendo (L.asOf é o instante, em milissegundos) e se já está velho.
   function liveInfo(L, now) {
     var iso = new Date(L.asOf).toISOString(), S = App.state.saldo99;
     var sum = S ? App.data.saldo99Summary(S.rows, now) : null;
-    return { when: F.whenShort(iso), ago: F.agoText(iso, now), old: !!(sum && sum.old) };
+    return { when: F.whenShort(iso), ago: F.agoText(iso, now), old: !App.saldoDigitado() && !!(sum && sum.old) };
   }
 
   // ── saldo na 99Pay: só leitura, só o admin, só no mês atual ─────────────
@@ -220,12 +221,44 @@
     if (!data || !data.items.some(E.isCarryItem)) return 'Só leitura por enquanto: para este saldo entrar nas contas, ligue "Puxar a sobra do mês anterior" no item da 99Pay (toque nele, em Mais opções).';
     return 'Só leitura por enquanto: o saldo lido entra nas contas quando houver uma leitura boa deste mês.';
   }
+  // Chave "Digitar o saldo": ligada, aparece o campo; desligada, vale a leitura da Pluggy.
+  function manualBox(man, body) {
+    var S = App.state.saldo99, on = man.on || !!S.editOn;
+    body.appendChild(d.chaveRow('Digitar o saldo', on, function (v) {
+      if (!v && man.on) return void App.saldo99Manual(false);
+      S.editOn = v; S.draft = null; S.msg = null;
+      saldo99Refresh();
+    }).el);
+    if (!on) return;
+    var val = d.moneyInput(man.cents, { 'aria-label': 'Saldo da 99Pay agora', 'data-s99': 'valor' });
+    if (S.draft != null) val.value = S.draft;
+    val.addEventListener('input', function () { S.draft = val.value; });
+    var err = h('p', { 'class': 'erro-txt', role: 'alert', hidden: true });
+    body.appendChild(d.field('Saldo da 99Pay agora', val, 'Digite o que o app da 99Pay mostra neste momento.'));
+    body.appendChild(err);
+    body.appendChild(h('button', { 'class': 'btn primario', type: 'button', 'data-s99': 'salvar', 'aria-disabled': S.saving ? 'true' : null, on: { click: function () {
+      var cents = F.parseMoney(val.value.trim());
+      if (val.value.trim() === '' || isNaN(cents)) { err.textContent = 'Digite o valor assim: 1.234,56'; err.hidden = false; return; }
+      App.saldo99Manual(true, cents);
+    } } }, S.saving ? 'Salvando…' : 'Salvar saldo'));
+  }
   function saldo99Fill(sec) {
     var S = App.state.saldo99, D = App.data, now = Date.now(), sum = D.saldo99Summary(S.rows, now);
     var head = sec.querySelector('.secao'), body = sec.querySelector('.s99-corpo'), st = sec.querySelector('.s99-status');
     d.clear(head); d.clear(body);
+    var man = D.saldoManual(App.state.data.settings, now);
+    var total = man.on ? man.cents : sum.has ? sum.cents : null;
     head.appendChild(h('h2', { text: 'Saldo na 99Pay' }));
-    head.appendChild(h('span', { 'class': 'total' + (sum.has && sum.cents < 0 ? ' neg-txt' : ''), text: sum.has ? F.money(sum.cents) : '—' }));
+    head.appendChild(h('span', { 'class': 'total' + (total !== null && total < 0 ? ' neg-txt' : ''), text: total !== null ? F.money(total) : '—' }));
+    if (man.installed) manualBox(man, body);
+    if (man.on) {
+      body.appendChild(man.real
+        ? h('p', { 'class': 'aviso', text: 'Modo manual: valor digitado em ' + F.whenShort(man.at) + ' (' + F.agoText(man.at, now) + '). A Pluggy não é lida até você desligar a chave.' })
+        : h('p', { 'class': 'aviso', text: 'O valor digitado é de outro mês e não entra nas contas. Digite o saldo de agora ou desligue a chave.' }));
+      st.textContent = S.msg ? S.msg.text : '';
+      st.className = 'ajuda s99-status' + (S.msg && S.msg.erro ? ' erro' : '');
+      return;
+    }
 
     var lendo = !!S.loading;
     if (sum.has) {
