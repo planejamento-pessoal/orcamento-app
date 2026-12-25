@@ -587,10 +587,25 @@
     if (m !== F().currentMonth(new Date(nowMs == null ? Date.now() : nowMs))) return null;
     return { month: m, cents: sum.cents, asOf: sum.dataAt };
   }
+  // Chave "Digitar o saldo" (arquivo 10 do Supabase): ligada, o valor digitado entra no lugar da leitura da Pluggy.
+  // `set` = linha de app_settings. installed:false = o banco ainda não tem as colunas (a chave nem aparece).
+  // real = o mesmo formato de saldoReal (+ manual:true); null se o valor digitado é de outro mês.
+  function saldoManual(set, nowMs) {
+    var out = { installed: !!set && typeof set.saldo99_manual === 'boolean', on: false, cents: null, at: null, real: null };
+    if (!out.installed) return out;
+    out.on = set.saldo99_manual;
+    if (set.saldo99_manual_cents != null) out.cents = Number(set.saldo99_manual_cents);
+    out.at = set.saldo99_manual_at || null;
+    if (out.on && out.cents !== null) {
+      var r = saldoReal({ has: true, cents: out.cents, dataAt: out.at }, nowMs);
+      if (r) { r.manual = true; out.real = r; }
+    }
+    return out;
+  }
   // Duas leituras valem o mesmo? (a hora é comparada como instante: "…Z" e "…+00:00" são a mesma)
   function sameSaldoReal(a, b) {
     if (!a || !b) return !a && !b;
-    return a.month === b.month && a.cents === b.cents && F().toMs(a.asOf) === F().toMs(b.asOf);
+    return !a.manual === !b.manual && a.month === b.month && a.cents === b.cents && F().toMs(a.asOf) === F().toMs(b.asOf);
   }
   // Hora (ISO) que o aparelho usa, por enquanto, numa marca recém-feita (o banco guarda a hora dele quando grava, e é
   // essa que vale na próxima carga). Nunca é anterior à leitura da 99Pay que já está na tela: a marca nova ainda não está
@@ -1050,7 +1065,7 @@
     createItem: createItem, askAI: askAI, cdiEsperado: cdiEsperado, ipcaDados: ipcaDados, updateItem: updateItem, deleteItem: deleteItem, applyEdit: applyEdit, saveSettings: saveSettings, setSettled: setSettled,
     createPurchase: createPurchase, updatePurchase: updatePurchase, deletePurchase: deletePurchase,
     loadSaldo99: loadSaldo99, readSaldo99: readSaldo99, saldo99Summary: saldo99Summary, saldo99Text: saldo99Text, saldo99Hint: saldo99Hint, saldo99Reply: saldo99Reply,
-    saldoReal: saldoReal, sameSaldoReal: sameSaldoReal, markTime: markTime,
+    saldoReal: saldoReal, saldoManual: saldoManual, sameSaldoReal: sameSaldoReal, markTime: markTime,
     loadPluggy: loadPluggy, readPluggy: readPluggy, pluggyReply: pluggyReply, pluggyText: pluggyText, pluggyHint: pluggyHint, pluggyPayload: pluggyPayload,
     pluggySummary: pluggySummary, pluggyAutoDue: pluggyAutoDue, pluggyAreas: PLG_AREAS.slice(), pluggyCodes: Object.keys(PLG_TEXTO), pluggySuaves: PLG_SUAVES.slice(),
     planFaturas: planFaturas, faturaKey: faturaKey, faturaBancos: FAT_BANCOS, fillEntry: fillEntry, faturaPrefs: faturaPrefs, saveFaturaPrefs: saveFaturaPrefs,

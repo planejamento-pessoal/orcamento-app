@@ -109,7 +109,7 @@
     // mês com o saldo lido da 99Pay: diz de onde vem o número (os meses seguintes partem dele)
     var lv = null;
     tl.forEach(function (p) { if (p.live && !lv) lv = p; });
-    if (lv) main.appendChild(h('p', { 'class': 'ajuda', style: 'padding:6px 16px 0', text: F.monthShort(lv.month) + ' parte do saldo que a 99Pay informou (dado de ' + F.whenShort(new Date(lv.live.asOf).toISOString()) + '): saldo lido + o que falta receber − o que falta pagar. Os meses seguintes partem desse saldo.' }));
+    if (lv) main.appendChild(h('p', { 'class': 'ajuda', style: 'padding:6px 16px 0', text: F.monthShort(lv.month) + (App.saldoDigitado() ? ' parte do saldo da 99Pay que você digitou (em ' : ' parte do saldo que a 99Pay informou (dado de ') + F.whenShort(new Date(lv.live.asOf).toISOString()) + '): saldo lido + o que falta receber − o que falta pagar. Os meses seguintes partem desse saldo.' }));
 
     reservaCard(main, idx, settings);
   }

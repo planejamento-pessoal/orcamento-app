@@ -6,7 +6,7 @@
 (function (App) {
   'use strict';
   var d = App.dom, F = App.fmt, E = window.Engine, D = App.data, h = d.h;
-  App.version = '1.10.6';
+  App.version = '1.10.7';
   App.views = App.views || {};
 
   var state = App.state = {
@@ -212,9 +212,11 @@
   // então o app segue calculando como na 1.4.0.
   function liveWanted() {
     var S = state.saldo99, dt = state.data;
-    if (!dt || !state.user || !App.isAdmin() || !S || S.installed !== true) return null;
+    if (!dt || !state.user || !App.isAdmin()) return null;
     if (dt.settledOk === false || dt.settledAtOk !== true) return null;
-    var now = Date.now();
+    var now = Date.now(), man = D.saldoManual(dt.settings, now);
+    if (man.on) return man.real;   // chave ligada: nunca cai de volta para a leitura da Pluggy
+    if (!S || S.installed !== true) return null;
     return D.saldoReal(D.saldo99Summary(S.rows, now), now);
   }
   // Põe (ou tira) o saldo lido nos dados. Devolve true se algo mudou (os dados ganham um objeto novo: o índice se refaz).
@@ -234,10 +236,34 @@
     if (App.views.mes && App.views.mes.saldo99Refresh) App.views.mes.saldo99Refresh();
   }
 
+  function saldoDigitado() { return !!(state.data && D.saldoManual(state.data.settings).on); }
+  App.saldoDigitado = saldoDigitado;
+  // Liga (com o valor digitado, em centavos) ou desliga a chave "Digitar o saldo". Ao desligar, pede uma leitura nova.
+  App.saldo99Manual = function (on, cents) {
+    var S = state.saldo99, uid = state.user && state.user.id;
+    if (!uid || !S || !App.isAdmin() || S.saving) return Promise.resolve(false);
+    var patch = on ? { saldo99_manual: true, saldo99_manual_cents: cents, saldo99_manual_at: new Date().toISOString() } : { saldo99_manual: false };
+    S.saving = true; S.msg = null;
+    s99Draw();
+    return D.saveSettings(patch).then(function (r) {
+      if (!state.user || state.user.id !== uid || state.saldo99 !== S) return false;
+      S.saving = false;
+      if (!r.ok) { S.msg = { text: r.error, erro: true }; s99Draw(); return false; }
+      S.editOn = false; S.draft = null;
+      if (on) App.saldo99FollowStop();
+      state.data = Object.assign({}, state.data, { settings: r.settings });
+      syncLive();
+      S.msg = { text: on ? 'Saldo digitado salvo: ' + F.money(cents) + '.' : 'Voltou para a leitura da Pluggy.', erro: false };
+      App.render(true);
+      if (!on) App.saldo99Read('ao_abrir');
+      return true;
+    });
+  };
+
   // Pede uma leitura nova. 'manual' = botão "Ler agora" (mostra o resultado); 'ao_abrir' = automática (quieta: só aparece se der defeito).
   App.saldo99Read = function (origem) {
     var manual = origem === 'manual', S = state.saldo99, uid = state.user && state.user.id;
-    if (!uid || !S || !App.isAdmin() || S.installed !== true || S.loading) return Promise.resolve(false);
+    if (!uid || !S || !App.isAdmin() || S.installed !== true || S.loading || saldoDigitado()) return Promise.resolve(false);
     if (manual && S.until > Date.now()) {   // ainda dentro do intervalo: nem pergunta ao servidor
       S.msg = { text: D.saldo99Text('intervalo', Math.ceil((S.until - Date.now()) / 1000)), erro: false };
       S.lastCode = 'intervalo';

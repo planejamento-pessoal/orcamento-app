@@ -102,7 +102,7 @@
     var valLabel = liveCC ? 'Saldo digitado (não é usado neste mês)' : carry ? 'Saldo da conta no começo de ' + F.monthName(month) : 'Valor em ' + F.monthShort(month);
     var val = d.moneyInput(cur.cents, { 'aria-label': valLabel });
     var srcTxt = liveCC
-      ? 'Neste mês o saldo vem da leitura da 99Pay (com os juros que o banco soma): não precisa digitar. O valor digitado aqui fica guardado, mas só vale se a leitura sair ou em aparelhos que não usam a leitura.'
+      ? 'Neste mês o saldo vem do cartão "Saldo na 99Pay" (leitura ou chave "Digitar o saldo"). Lendo do banco, não precisa digitar. O valor digitado aqui fica guardado, mas só vale se a leitura sair ou em aparelhos que não usam a leitura.'
       : carry
       ? (carry.real
         ? 'Saldo que você lançou (aparece em azul). O previsto era ' + F.money(carry.auto) + ', a sobra de ' + F.monthName(carry.prev) + '.'
