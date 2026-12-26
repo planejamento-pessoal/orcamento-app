@@ -49,7 +49,7 @@
     var st = App.state;
     if (!st.data || item.carry_over === true) return null;
     var idx = App.index(), lv = E.liveOf(idx);
-    if (!lv || !E.isLive(idx, month) || typeof lv.asOf !== 'number' || !isFinite(lv.asOf)) return null;
+    if (!lv || E.mi(month) < E.mi(lv.month) || typeof lv.asOf !== 'number' || !isFinite(lv.asOf)) return null;
     if (E.amountAt(idx, item, E.mi(month)).cents === 0) return null;
     return lv.asOf;
   }
@@ -61,7 +61,7 @@
       var sim = h('button', { 'class': 'btn primario', type: 'button', text: 'Sim, já está no saldo', on: { click: function () { fim('sim'); } } });
       rec = d.openSheet({
         title: 'O saldo da 99Pay já tem este valor?', focus: 'none', footer: [nao, sim],
-        body: h('p', { style: 'font-size:17px', text: F.nb(item.name + ': o saldo foi lido ' + F.whenShort(new Date(asOf).toISOString()) + '. Se você já ' + verbo + ' antes dessa hora, ele já está no saldo e o app não deve contar de novo. Se foi depois, toque em "Ainda não está".') }),
+        body: h('p', { style: 'font-size:17px', text: F.nb(item.name + (App.saldoDigitado() ? ': o saldo foi digitado ' : ': o saldo foi lido ') + F.whenShort(new Date(asOf).toISOString()) + '. Se você já ' + verbo + ' antes dessa hora, ele já está no saldo e o app não deve contar de novo. Se foi depois, toque em "Ainda não está".') }),
         onClose: function () { if (!done) { done = true; resolve(null); } }
       });
     });
@@ -548,6 +548,8 @@
       faltaLine(v.baixa.entradas, 'entrada'),
       h('div', { 'class': 'ex-linha' }, h('span', { text: 'Saídas' }), h('span', { 'class': 'v', text: F.money(v.totalSaidas) })),
       faltaLine(v.baixa.saidas, 'saida'),
+      v.adiantado && v.adiantado.saidas ? h('div', { 'class': 'ex-linha' }, h('span', { text: 'Já pago (está no saldo atual)' }), h('span', { 'class': 'v', text: F.money(v.adiantado.saidas) })) : null,
+      v.adiantado && v.adiantado.entradas ? h('div', { 'class': 'ex-linha' }, h('span', { text: 'Já recebido (está no saldo atual)' }), h('span', { 'class': 'v', text: F.money(v.adiantado.entradas) })) : null,
       h('div', { 'class': 'ex-linha ex-res' }, h('span', { text: 'Resultado do mês' }), h('span', { 'class': 'v' + (v.resultado < 0 ? ' neg-txt' : ''), text: F.money(v.resultado, { sign: true }) })),
       h('div', { 'class': 'ex-saldo' },
         h('span', { 'class': 'rot', text: 'Saldo acumulado no fim do mês' }),
