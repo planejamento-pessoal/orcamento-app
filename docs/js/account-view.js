@@ -698,6 +698,29 @@
       b.appendChild(ok); b.appendChild(no); selo(b, prov);
     }
 
+    // O lançamento único citou um item que já existe: oferece somar nele (mostrando de quanto para quanto) antes de criar outro.
+    function cartaoSoma(p, itens, prov) {
+      var mes = p.data.slice(0, 7);
+      var b = add('ia', (itens.length > 1 ? 'Em qual destes somar ' : 'Somar ') + brl(p.centavos) + ' em ' + F.monthLong(mes) + '?');
+      var botoes = [];
+      function fim(texto) { botoes.forEach(function (x) { x.remove(); }); b.appendChild(el('div', 'ia-selo', texto)); }
+      function botao(classe, texto, aoTocar) { var x = el('button', classe, texto); x.onclick = function () { botoes.forEach(function (y) { y.disabled = true; }); aoTocar(); }; botoes.push(x); b.appendChild(x); }
+      itens.forEach(function (it) {
+        var idx = App.index(), antes = E.amountAt(idx, it, E.mi(mes)).cents, depois = antes + p.centavos;
+        var pago = E.isSettled(idx, it, E.mi(mes)) ? ' (já marcado como pago)' : '';
+        botao('ia-ok', it.name + ': de ' + brl(antes) + ' para ' + brl(depois) + pago, function () {
+          var ops; try { ops = E.planEdit(App.state.data, it, mes, depois, 'mes'); } catch (e) { return fim('Não consegui preparar essa soma.'); }
+          D.applyEdit(it.id, ops).then(function (r) {
+            fim(r && r.ok ? 'Gravado em ' + it.name + '.' : 'Não gravou: ' + ((r && r.error) || 'erro'));
+            if (r && r.ok) App.reload(true).then(function () { App.go('mes', { month: mes }); });
+          });
+        });
+      });
+      botao('ia-no', 'Criar item novo', function () { fim('Criar item novo:'); cartao(p, prov); });
+      botao('ia-no', 'Cancelar', function () { fim('Cancelado.'); });
+      selo(b, prov);
+    }
+
     function cartaoReajuste(ap) {
       var ops; try { ops = E.planEdit(App.state.data, ap.item, ap.month, ap.cents, 'adiante'); } catch (e) { add('ia', 'Não consegui preparar essa troca de valor.'); return; }
       var b = add('ia', 'Deixar ' + ap.item.name + ' em ' + brl(ap.cents) + ' por mês a partir de ' + F.monthLong(ap.month) + ', valendo para os meses seguintes' + (ops.replaced ? ' (substitui ' + ops.replaced + ' valor(es) já lançado(s) depois dessa data)' : '') + '.');
@@ -734,7 +757,13 @@
         var b;
         if (r.intent === 'QUERY') { b = add('ia', responderQuery(r, m)); selo(b, r.provedor); }
         else if (r.intent === 'CHAT') { b = add('ia', r.texto); selo(b, r.provedor); hist.push({ papel: 'ia', texto: r.texto.slice(0, 300) }); }
-        else if (r.intent === 'ADD_SINGLE' || r.intent === 'ADD_RECURRING') cartao(r, r.provedor);
+        else if (r.intent === 'ADD_SINGLE') {
+          var citado = E.mesDaFrase(m, F.currentMonth());   // o mês dito na frase vale mais que o que a IA devolveu
+          if (citado && citado !== r.data.slice(0, 7)) r = Object.assign({}, r, { data: citado + '-01' });
+          var parecidos = E.itensParecidos(App.state.data.items, m + ' ' + r.descricao, r.tipo === 'receita' ? 'entrada' : 'saida');
+          if (parecidos.length) cartaoSoma(r, parecidos, r.provedor); else cartao(r, r.provedor);
+        }
+        else if (r.intent === 'ADD_RECURRING') cartao(r, r.provedor);
         else add('ia', 'Não entendi. Diga o que, quanto e quando (ex.: "mercado 89,90 ontem").');
       });
     }

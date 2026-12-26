@@ -431,6 +431,38 @@
       linhas: [3, 6, 9, 12].map(linha), prazos: prazos };
   }
 
+  // ── chat: reconhecer o item e o mês que a pessoa citou ────────────────
+  function semAcentos(t) { return String(t == null ? '' : t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
+  var NOME_DO_MES = ['jan(?:eiro)?', 'fev(?:ereiro)?', 'mar(?:co)?', 'abr(?:il)?', 'mai(?:o)?', 'jun(?:ho)?', 'jul(?:ho)?', 'ago(?:sto)?', 'set(?:embro)?', 'out(?:ubro)?', 'nov(?:embro)?', 'dez(?:embro)?'];
+  // "AAAA-MM" quando a frase cita UM mês pelo nome (sem ano = a próxima vez que ele chega, contando o atual); senão null.
+  function mesDaFrase(frase, atual) {
+    var t = semAcentos(frase), ano = +atual.slice(0, 4), mes = +atual.slice(5, 7), achados = [];
+    NOME_DO_MES.forEach(function (re, i) {
+      var m = new RegExp('\\b' + re + '\\b\\.?(?:\\s*(?:de|\\/)?\\s*(20\\d\\d))?').exec(t);
+      if (!m) return;
+      var a = m[1] ? +m[1] : (i + 1 >= mes ? ano : ano + 1);
+      achados.push(a + '-' + (i + 1 < 10 ? '0' : '') + (i + 1));
+    });
+    return achados.length === 1 ? achados[0] : null;
+  }
+  var PALAVRAS_GERAIS = ['cartao', 'conta', 'divida', 'fatura', 'valor', 'para', 'pra', 'dos', 'das', 'com', 'mes'];
+  function palavrasDe(t) {
+    return semAcentos(t).split(/[^a-z0-9]+/).filter(function (w) { return w.length >= 3 && PALAVRAS_GERAIS.indexOf(w) < 0; });
+  }
+  // Itens já cadastrados cujo nome tem alguma palavra citada. Devolve só os que mais combinam (pode ser mais de um).
+  function itensParecidos(items, frase, kind) {
+    var citadas = palavrasDe(frase), lista = [];
+    (items || []).forEach(function (it) {
+      if (it.sim || it.active === false || it.kind !== kind || isCarryItem(it)) return;
+      var n = palavrasDe(it.name).filter(function (w) { return citadas.indexOf(w) >= 0; }).length;
+      if (n) lista.push({ item: it, n: n });
+    });
+    if (/\bcartao\b/.test(semAcentos(frase)) && lista.some(function (x) { return x.item.type === 'cartao'; }))
+      lista = lista.filter(function (x) { return x.item.type === 'cartao'; });
+    var max = lista.reduce(function (m, x) { return Math.max(m, x.n); }, 0);
+    return lista.filter(function (x) { return x.n === max; }).map(function (x) { return x.item; });
+  }
+
   // ── relatórios ─────────────────────────────────────────────────────────
   // Só juntam, num objeto simples, as MESMAS contas que as abas Mês (monthView + timeline) e Projeção (timeline + summarize)
   // já mostram: nenhum número é calculado aqui por conta própria, então o relatório nunca discorda da tela.
@@ -759,7 +791,7 @@
   return {
     mi: mi, ms: ms, normMonth: normMonth, addMonths: addMonths, diffMonths: diffMonths, toDbDate: toDbDate, cents: cents,
     buildIndex: buildIndex, inRange: inRange, projectedAt: projectedAt, amountAt: amountAt, installmentAt: installmentAt, isSettled: isSettled,
-    isCarry: isCarry, isCarryItem: isCarryItem, isCarryMonth: isCarryMonth, carryAt: carryAt,
+    mesDaFrase: mesDaFrase, itensParecidos: itensParecidos, isCarry: isCarry, isCarryItem: isCarryItem, isCarryMonth: isCarryMonth, carryAt: carryAt,
     isLive: function (idx, month) { return liveAt(idx, mi(month)); },
     liveOf: function (idx) { return idx.live ? { month: ms(idx.live.m), cents: idx.live.cents, asOf: idx.live.asOf } : null; },
     monthView: monthView, totalsAt: totalsAt, timeline: timeline, statusOf: statusOf, summarize: summarize, reserva: reserva,
