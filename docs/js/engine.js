@@ -156,6 +156,15 @@
     return p;
   }
 
+  // Mês DEPOIS do mês da leitura: o que foi pago ou recebido adiantado já está no saldo lido (ou digitado), então sai
+  // das contas desse mês (senão pesaria duas vezes). Vale a mesma regra da hora da marca do mês da leitura. null = nada.
+  function adiantadoAt(idx, m) {
+    if (idx.live === null || m <= idx.live.m) return null;
+    var p = liveParts(idx, m);
+    if (!p.nFeitoEnt && !p.nFeitoSai) return null;
+    return { entradas: p.feitoEnt, saidas: p.feitoSai };
+  }
+
   // O mesmo índice, para outras configurações (mês inicial e saldo de abertura). Só muda de verdade se
   // alguém pedir uma linha do tempo com configurações diferentes das que montaram o índice (testes).
   function withSettings(idx, settings) {
@@ -186,7 +195,8 @@
       var bal;
       if (liveAt(idx, k)) bal = idx.live.cents + liveParts(idx, k).res;
       else {
-        var res = totalsAt(idx, k).res;
+        var res = totalsAt(idx, k).res, ja = adiantadoAt(idx, k);
+        if (ja) res -= ja.entradas - ja.saidas;
         if (k === st) bal = idx.opening + res;
         else { var ov = overrideAt(idx, k); bal = (ov === null ? memo.get(k - 1) : ov) + res; }
       }
@@ -329,6 +339,8 @@
         tarde: { entradas: lp.tardeEnt, saidas: lp.tardeSai, nEntradas: lp.nTardeEnt, nSaidas: lp.nTardeSai }
       };
     } else out.live = null;
+    var ja = adiantadoAt(idx, m);
+    if (ja) out.adiantado = ja;
     return out;
   }
 
@@ -355,6 +367,8 @@
     for (k = 0; k < count; k++) {
       m = from + k; t = totalsAt(idx, m);
       row = { month: ms(m), entradas: t.ent, saidas: t.sai, resultado: t.res, saldo: balanceEnd(idx, m) };
+      var ja = adiantadoAt(idx, m);
+      if (ja) row.adiantado = { entradas: ja.entradas, saidas: ja.saidas, variacao: t.res - ja.entradas + ja.saidas };
       if (liveAt(idx, m)) {
         lp = liveParts(idx, m);
         row.live = {
@@ -454,7 +468,7 @@
     var rows = tl.map(function (p) {
       // "Resultado" de cada mês = o que a aba Projeção mostra: entradas − saídas e, só no mês que parte do saldo lido da 99Pay,
       // quanto o saldo muda naquele mês (p.live.variacao). O resultado do período é a soma dessa coluna.
-      var r = p.live ? p.live.variacao : p.resultado;
+      var r = p.live ? p.live.variacao : p.adiantado ? p.adiantado.variacao : p.resultado;
       ent += p.entradas; sai += p.saidas; res += r; if (p.live) anyLive = true;
       return { month: p.month, entradas: p.entradas, saidas: p.saidas, resultado: r, saldo: p.saldo, status: statusOf(p.saldo, minC), live: !!p.live };
     });

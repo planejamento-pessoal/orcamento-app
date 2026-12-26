@@ -372,9 +372,9 @@ test('app.js: toda mudança na leitura (e todo carregamento de dados) passa por 
   assert.equal([...a.matchAll(/state\.data = null;/g)].length >= 5, true);
 });
 
-test('app.js: a versão é 1.10.7 e o saldo lido nunca vira parte da cópia do aparelho (cache.data)', () => {
+test('app.js: a versão é 1.10.8 e o saldo lido nunca vira parte da cópia do aparelho (cache.data)', () => {
   const a = read('docs', 'js', 'app.js');
-  assert.match(a, /App\.version = '1\.10\.7';/);
+  assert.match(a, /App\.version = '1\.10\.8';/);
   const cache = a.indexOf('state.data = cache.data');
   assert.ok(cache > 0, 'a cópia do aparelho só alimenta state.data na abertura');
 });
@@ -385,7 +385,7 @@ test('month-view.js: a marca nova leva a hora do toque (banco carimba); só "Sim
   // a hora só vai ao banco quando a pessoa respondeu "Sim": é a hora da leitura (asOf), nunca a do toque
   assert.match(m, /commitMark\(item, month, on, a === 'sim' \? new Date\(asOf\)\.toISOString\(\) : null\)/);
   assert.match(m, /var asOf = on \? inclusaoAsOf\(item, month\) : null;/);
-  assert.match(m, /if \(!lv \|\| !E\.isLive\(idx, month\)/, 'só pergunta no mês da leitura da 99Pay');
+  assert.match(m, /if \(!lv \|\| E\.mi\(month\) < E\.mi\(lv\.month\)/, 'só pergunta no mês da leitura e nos seguintes');
   assert.match(m, /Ainda não está/);
   assert.match(m, /Sim, já está no saldo/);
   const d = semComentarios(read('docs', 'js', 'data.js'));
@@ -430,14 +430,14 @@ test('proj-view.js: no mês com o saldo lido a tabela e o balão mostram o que f
   const raw = read('docs', 'js', 'proj-view.js');
   const p = semComentarios(raw);
   // tabela: resultado do mês da leitura = quanto o saldo muda (p.live.variacao); nos outros meses, o resultado de sempre
-  assert.match(p, /var res = p\.live \? p\.live\.variacao : p\.resultado;/);
+  assert.match(p, /var res = p\.live \? p\.live\.variacao : p\.adiantado \? p\.adiantado\.variacao : p\.resultado;/);
   assert.match(p, /F\.money\(res, \{ sign: true, bare: true \}\)/);
   assert.match(p, /': resultado ' \+ F\.money\(res, \{ sign: true \}\)/);
-  assert.ok(!/p\.resultado/.test(p.replace('var res = p.live ? p.live.variacao : p.resultado;', '').replace("['Resultado', F.money(p.resultado, { sign: true })]", '')),
+  assert.ok(!/p\.resultado/.test(p.replace('var res = p.live ? p.live.variacao : p.adiantado ? p.adiantado.variacao : p.resultado;', '').replace("['Resultado', F.money(p.adiantado ? p.adiantado.variacao : p.resultado, { sign: true })]", '')),
     'fora do mês da leitura, só estes dois usos de p.resultado');
   // balão: com `live` mostra saldo lido, a receber, a pagar e o resultado; sem ele, as linhas de sempre
   assert.match(p, /if \(p\.live\) return \[\['Saldo na 99Pay', F\.money\(p\.live\.cents\)\], \['A receber', F\.money\(p\.live\.receber\)\], \['A pagar', F\.money\(p\.live\.pagar\)\], \['Resultado', F\.money\(p\.live\.variacao, \{ sign: true \}\)\], sit\];/);
-  assert.match(p, /return \[\['Entradas', F\.money\(p\.entradas\)\], \['Saídas', F\.money\(p\.saidas\)\], \['Resultado', F\.money\(p\.resultado, \{ sign: true \}\)\], sit\];/);
+  assert.match(p, /return \[\['Entradas', F\.money\(p\.entradas\)\], \['Saídas', F\.money\(p\.saidas\)\], \['Resultado', F\.money\(p\.adiantado \? p\.adiantado\.variacao : p\.resultado, \{ sign: true \}\)\], sit\];/);
   // nota embaixo da tabela: de onde vem o número do mês da leitura (só aparece quando a janela tem esse mês)
   assert.match(p, /if \(lv\) main\.appendChild/);
   assert.match(raw, /parte do saldo que a 99Pay informou/);

@@ -157,9 +157,34 @@ test('marcas feitas até a hora da leitura já estão no saldo; as feitas depois
   assert.equal(saldos(d, '2026-03', 1)[0], 92000);
 });
 
-test('marcas de outros meses não mexem no mês da leitura', () => {
+test('mês futuro: o que foi pago antes da leitura já está no saldo e não conta de novo', () => {
   const sem = fixture({ live: LEITURA });
-  const com = fixture({ live: LEITURA, settled: [tick('sal', '2026-02', '2026-02-05T10:00:00+00:00'), tick('alu', '2026-04', '2026-03-01T00:00:00+00:00')] });
+  const com = fixture({ live: LEITURA, settled: [tick('alu', '2026-04', '2026-03-15T12:00:00+00:00')] });
+  const a = saldos(sem, '2026-03', 4), b = saldos(com, '2026-03', 4);
+  assert.deepEqual(b, [a[0], a[1] + 20000, a[2] + 20000, a[3] + 20000]);      // março não muda; abril em diante devolve os 200
+  assert.deepEqual(view(com, '2026-04').adiantado, { entradas: 0, saidas: 20000 });
+  const tl = E.timeline(E.buildIndex(com), com.settings, '2026-04', 1)[0];
+  assert.equal(tl.adiantado.variacao, a[1] - a[0] + 20000);
+  const rep = E.periodReport(E.buildIndex(com), com.settings, '2026-04', 1);
+  assert.equal(rep.resultado, tl.adiantado.variacao);
+});
+
+test('mês futuro: recebimento adiantado também sai; marca depois da leitura continua contando', () => {
+  const sem = fixture({ live: LEITURA });
+  const rec = fixture({ live: LEITURA, settled: [tick('sal', '2026-04', '2026-03-10T00:00:00+00:00')] });
+  assert.equal(saldos(rec, '2026-04', 1)[0], saldos(sem, '2026-04', 1)[0] - 50000);
+  const tarde = fixture({ live: LEITURA, settled: [tick('alu', '2026-04', '2026-03-16T00:00:00+00:00')] });
+  assert.deepEqual(saldos(tarde, '2026-03', 4), saldos(sem, '2026-03', 4));
+});
+
+test('mês futuro sem leitura: a marca é só etiqueta', () => {
+  const d = fixture({ settled: [tick('alu', '2026-04', '2026-03-10T00:00:00+00:00')] });
+  assert.deepEqual(saldos(d, '2026-01', 6), CLASSICO);
+});
+
+test('marcas de meses anteriores não mexem no mês da leitura', () => {
+  const sem = fixture({ live: LEITURA });
+  const com = fixture({ live: LEITURA, settled: [tick('sal', '2026-02', '2026-02-05T10:00:00+00:00')] });
   assert.deepEqual(saldos(com, '2026-01', 6), saldos(sem, '2026-01', 6));
   assert.deepEqual(view(com, '2026-03').live, view(sem, '2026-03').live);
 });
