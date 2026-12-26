@@ -721,6 +721,43 @@
       selo(b, prov);
     }
 
+    // Pedido de marcar/desmarcar pago: mostra a lista e só grava no toque.
+    function cartaoMarcar(pm) {
+      if (pm.falta) return void add('ia', pm.falta === 'mes' ? 'De quais meses? Ex.: "tica a luz de janeiro a março".' : 'Não achei essa conta. Escreva o nome como aparece no app, ou "todas as contas de janeiro".');
+      var idx = App.index(), linhas = [], tot = 0;
+      pm.meses.forEach(function (mes) {
+        var m = E.mi(mes);
+        pm.itens.forEach(function (it) {
+          var c = E.amountAt(idx, it, m).cents;
+          if (c !== 0 && E.isSettled(idx, it, m) !== pm.on) { linhas.push({ item: it, mes: mes, cents: c }); tot += c; }
+        });
+      });
+      if (!linhas.length) return void add('ia', pm.on ? 'Não há nada em aberto para marcar nesse pedido.' : 'Não há nada marcado para desfazer nesse pedido.');
+      var b = add('ia', (pm.on ? 'Marcar como pago/recebido ' : 'Desmarcar ') + linhas.length + (linhas.length === 1 ? ' conta' : ' contas') + ' (' + brl(tot) + '):');
+      linhas.forEach(function (l) { b.appendChild(el('div', null, mesBR(l.mes) + ' · ' + l.item.name + ' · ' + brl(l.cents))); });
+      var botoes = [];
+      function fim(texto) { botoes.forEach(function (x) { x.remove(); }); b.appendChild(el('div', 'ia-selo', texto)); }
+      function gravarMarcas(atIso) {
+        botoes.forEach(function (x) { x.disabled = true; });
+        var falhas = 0;
+        linhas.reduce(function (fila, l) {
+          return fila.then(function () { return D.setSettled(l.item.id, E.toDbDate(l.mes), pm.on, atIso).then(function (r) { if (!r.ok) falhas++; }); });
+        }, Promise.resolve()).then(function () {
+          fim(falhas ? falhas + ' não gravaram. Confira na aba Mês.' : 'Gravado.');
+          App.reload(true);
+        });
+      }
+      function botao(classe, texto, aoTocar) { var x = el('button', classe, texto); x.onclick = aoTocar; botoes.push(x); b.appendChild(x); }
+      var lv = E.liveOf(idx);
+      if (pm.on && lv && pm.meses.some(function (mes) { return E.mi(mes) >= E.mi(lv.month); })) {
+        b.appendChild(el('div', null, 'O saldo da 99Pay de ' + F.whenShort(new Date(lv.asOf).toISOString()) + ' já tem estes valores?'));
+        botao('ia-ok', 'Sim, já estão no saldo', function () { gravarMarcas(new Date(lv.asOf).toISOString()); });
+        botao('ia-ok', 'Ainda não estão', function () { gravarMarcas(null); });
+      } else botao('ia-ok', 'Confirmar', function () { gravarMarcas(null); });
+      botao('ia-no', 'Cancelar', function () { fim('Cancelado.'); });
+      b.appendChild(el('div', 'ia-selo', 'Calculado pelo app, sem IA'));
+    }
+
     function cartaoReajuste(ap) {
       var ops; try { ops = E.planEdit(App.state.data, ap.item, ap.month, ap.cents, 'adiante'); } catch (e) { add('ia', 'Não consegui preparar essa troca de valor.'); return; }
       var b = add('ia', 'Deixar ' + ap.item.name + ' em ' + brl(ap.cents) + ' por mês a partir de ' + F.monthLong(ap.month) + ', valendo para os meses seguintes' + (ops.replaced ? ' (substitui ' + ops.replaced + ' valor(es) já lançado(s) depois dessa data)' : '') + '.');
@@ -741,6 +778,8 @@
     function enviar() {
       var m = txt.value.trim(); if (!m && !foto) return;
       add('eu', m || '(foto)'); txt.value = ''; env.disabled = true;
+      var pm = foto ? null : E.pedidoMarcar(App.state.data.items, m, F.currentMonth());
+      if (pm) { env.disabled = false; hist.push({ papel: 'eu', texto: m }); cartaoMarcar(pm); return; }
       var proj = null, ap = foto ? null : pedidoAplicar(m);
       if (ap) { env.disabled = false; hist.push({ papel: 'eu', texto: m }); cartaoReajuste(ap); return; }
       if (!foto) {
