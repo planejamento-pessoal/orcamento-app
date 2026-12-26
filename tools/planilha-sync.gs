@@ -1,4 +1,4 @@
-// Orçamento → planilha. Atualiza a linha do mês atual (aba ORÇAMENTO).
+// Orçamento → planilha. Atualiza do mês atual até o último mês da aba ORÇAMENTO.
 // Rode "instalar" uma vez; depois roda sozinho (a cada 1 minuto e quando o app avisa).
 // As colunas são achadas pelo NOME do título (não pela letra). Conta nova do app = coluna nova,
 // criada na ordem de vencimento.
@@ -59,14 +59,27 @@ function mesAtual_() {
 }
 
 function sincronizar_() {
-  var m = mesAtual_();
-  var resp = UrlFetchApp.fetch(URL_FUNCAO, {
-    method: 'post', contentType: 'application/json',
-    headers: { 'x-sync-token': TOKEN },
-    payload: JSON.stringify({ mes: m.mes }), muteHttpExceptions: true
-  });
-  if (resp.getResponseCode() !== 200) { registrar_('Erro ' + resp.getResponseCode() + ' ao ler o app', [], []); return; }
-  aplicar_(JSON.parse(resp.getContentText()), m.rotulo);
+  var atual = mesAtual_();
+  var ano = Number(atual.mes.slice(0, 4)), mm = Number(atual.mes.slice(5, 7));
+  var aba = SpreadsheetApp.getActive().getSheetByName(ABA);
+  var rotulos = aba.getRange(PRIMEIRA, 1, ULTIMA - PRIMEIRA + 1, 1).getDisplayValues()
+    .map(function (r) { return String(r[0]).trim(); });
+  // do mês atual até o último mês que existir na planilha
+  for (var i = 0; i < 24; i++) {
+    var n = mm - 1 + i, a = ano + Math.floor(n / 12), k = n % 12;
+    var rotulo = MESES[k] + '/' + a;
+    if (i > 0 && rotulos.indexOf(rotulo) < 0) break;
+    var resp = UrlFetchApp.fetch(URL_FUNCAO, {
+      method: 'post', contentType: 'application/json',
+      headers: { 'x-sync-token': TOKEN },
+      payload: JSON.stringify({ mes: a + '-' + (k < 9 ? '0' : '') + (k + 1) + '-01' }),
+      muteHttpExceptions: true
+    });
+    if (resp.getResponseCode() !== 200) { registrar_('Erro ' + resp.getResponseCode() + ' ao ler o app', [], []); return; }
+    var d = JSON.parse(resp.getContentText());
+    if (i > 0) d.saldo99_cents = null;   // nos meses futuros a coluna 99Pay não é tocada
+    aplicar_(d, rotulo);
+  }
 }
 
 // Lê a linha de títulos e separa as colunas de saídas e de entradas.
