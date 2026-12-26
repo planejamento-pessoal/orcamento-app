@@ -23,3 +23,18 @@ test('item citado: acha o cartão certo, pergunta quando há mais de um e não i
   assert.deepEqual(ids('padaria 12'), []);
   assert.deepEqual(E.itensParecidos(itens, 'visa', 'entrada'), []);
 });
+
+test('pedido de marcar: meses, contas, desmarcar e o que não é pedido', () => {
+  const ped = (f) => E.pedidoMarcar(itens, f, '2026-12');
+  const r = ped('tica a luz de janeiro a março');
+  assert.deepEqual([r.on, r.meses, r.itens.map((x) => x.id), r.falta], [true, ['2027-01', '2027-02', '2027-03'], ['l'], null]);
+  assert.deepEqual(ped('marcar luz e cartão visa como pagos em janeiro').itens.map((x) => x.id), ['l', 'v']);
+  assert.equal(ped('marca todas as contas de janeiro como pagas').itens.length, 4);
+  assert.deepEqual(ped('dar baixa nos cartões').itens.map((x) => x.id), ['v', 'e']);
+  assert.equal(ped('desmarca a luz').on, false);
+  assert.deepEqual(ped('desmarca a luz').meses, ['2026-12']);
+  assert.equal(ped('ticar as contas futuras').falta, 'mes');
+  assert.equal(ped('tica o condomínio').falta, 'item');
+  assert.equal(ped('paguei 50 no mercado'), null);
+  assert.equal(ped('luz 120 hoje'), null);
+});

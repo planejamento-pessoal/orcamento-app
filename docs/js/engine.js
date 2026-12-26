@@ -463,6 +463,46 @@
     return lista.filter(function (x) { return x.n === max; }).map(function (x) { return x.item; });
   }
 
+  // Meses citados na frase, em ordem. Dois meses ligados por "a" ou "até" viram o intervalo (no máximo 12).
+  function mesesDaFrase(frase, atual) {
+    var t = semAcentos(frase), ano = +atual.slice(0, 4), mes = +atual.slice(5, 7), achados = [];
+    NOME_DO_MES.forEach(function (re, i) {
+      var r = new RegExp('\\b' + re + '\\b\\.?(?:\\s*(?:de|\\/)?\\s*(20\\d\\d))?', 'g'), m;
+      while ((m = r.exec(t))) achados.push({ pos: m.index, fim: m.index + m[0].length, m: (m[1] ? +m[1] : (i + 1 >= mes ? ano : ano + 1)) * 12 + i });
+    });
+    achados.sort(function (a, b) { return a.pos - b.pos; });
+    var lista = achados.map(function (x) { return x.m; });
+    if (achados.length === 2 && /^\s*(a|ate)\s*$/.test(t.slice(achados[0].fim, achados[1].pos))) {
+      var de = lista[0], ate = lista[1];
+      while (ate < de) ate += 12;
+      lista = [];
+      for (var k = de; k <= ate && lista.length < 12; k++) lista.push(k);
+    }
+    return lista.map(function (v) { return Math.floor(v / 12) + '-' + (v % 12 < 9 ? '0' : '') + (v % 12 + 1); })
+      .filter(function (v, i, a) { return a.indexOf(v) === i; });
+  }
+  // "tica a luz em janeiro", "marcar todas as contas de janeiro a março como pagas", "desmarca o aluguel".
+  // null = a frase não pede marca. Não grava nada: só diz o que a pessoa pediu.
+  function pedidoMarcar(items, frase, atual) {
+    var t = semAcentos(frase);
+    var desmarca = /\b(desmarc\w*|destic\w*|desfa\w* a baixa|tirar? a baixa)\b/.test(t);
+    if (!desmarca && !/\b(tic|tica|ticar|tique|marca|marcar|marque|marcas)\b|\b(da|dar|de) baixa\b/.test(t)) return null;
+    var meses = mesesDaFrase(frase, atual);
+    if (!meses.length && /\b(futur\w*|proxim\w*|seguintes)\b/.test(t)) return { on: !desmarca, meses: [], itens: [], falta: 'mes' };
+    if (!meses.length) meses = [atual];
+    var kind = /\b(receit\w*|entradas?|recebid\w*|receb\w*)\b/.test(t) ? 'entrada' : 'saida';
+    var itens = [];
+    t.split(/,|\be\b/).forEach(function (parte) {
+      itensParecidos(items, parte, kind).forEach(function (it) { if (itens.indexOf(it) < 0) itens.push(it); });
+    });
+    if (!itens.length && /\b(todas?|todos|tudo|cartoes)\b/.test(t)) {
+      itens = (items || []).filter(function (it) {
+        return !it.sim && it.active !== false && it.kind === kind && !isCarryItem(it) && (!/\bcartoes\b/.test(t) || it.type === 'cartao');
+      });
+    }
+    return { on: !desmarca, meses: meses, itens: itens, falta: itens.length ? null : 'item' };
+  }
+
   // ── relatórios ─────────────────────────────────────────────────────────
   // Só juntam, num objeto simples, as MESMAS contas que as abas Mês (monthView + timeline) e Projeção (timeline + summarize)
   // já mostram: nenhum número é calculado aqui por conta própria, então o relatório nunca discorda da tela.
@@ -791,7 +831,7 @@
   return {
     mi: mi, ms: ms, normMonth: normMonth, addMonths: addMonths, diffMonths: diffMonths, toDbDate: toDbDate, cents: cents,
     buildIndex: buildIndex, inRange: inRange, projectedAt: projectedAt, amountAt: amountAt, installmentAt: installmentAt, isSettled: isSettled,
-    mesDaFrase: mesDaFrase, itensParecidos: itensParecidos, isCarry: isCarry, isCarryItem: isCarryItem, isCarryMonth: isCarryMonth, carryAt: carryAt,
+    mesDaFrase: mesDaFrase, mesesDaFrase: mesesDaFrase, pedidoMarcar: pedidoMarcar, itensParecidos: itensParecidos, isCarry: isCarry, isCarryItem: isCarryItem, isCarryMonth: isCarryMonth, carryAt: carryAt,
     isLive: function (idx, month) { return liveAt(idx, mi(month)); },
     liveOf: function (idx) { return idx.live ? { month: ms(idx.live.m), cents: idx.live.cents, asOf: idx.live.asOf } : null; },
     monthView: monthView, totalsAt: totalsAt, timeline: timeline, statusOf: statusOf, summarize: summarize, reserva: reserva,
