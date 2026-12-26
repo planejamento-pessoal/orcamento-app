@@ -99,6 +99,10 @@ h1, h2, h3, p { margin: 0; }
 }
 .topo h1 { font-size: 20px; font-weight: 700; letter-spacing: -.005em; }
 .topo .acoes { display: flex; align-items: center; gap: 2px; }
+.led-btn { width: 40px; height: 40px; margin-right: auto; display: grid; place-items: center; flex: none; background: none; border: 0; padding: 0; }
+.led-btn[hidden] { display: none; }
+.led { width: 10px; height: 10px; border-radius: 50%; background: var(--regua-forte); }
+.led-btn.alerta .led { background: #e53935; box-shadow: 0 0 6px 2px rgba(229, 57, 53, .6); }
 .papel {
   font-size: 13px; font-weight: 600; padding: 3px 10px; border-radius: 999px;
   border: 1px solid var(--regua-forte); color: var(--tinta-2); background: var(--folha-2);

@@ -6,7 +6,7 @@
 (function (App) {
   'use strict';
   var d = App.dom, F = App.fmt, E = window.Engine, D = App.data, h = d.h;
-  App.version = '1.10.10';
+  App.version = '1.10.11';
   App.views = App.views || {};
 
   var state = App.state = {
@@ -65,6 +65,7 @@
     var refresh = h('button', { 'class': 'icon-btn', type: 'button', 'aria-label': 'Atualizar dados', id: 'btn-refresh', on: { click: refreshTop } }, d.icon('refresh'));
     var topo = h('header', { 'class': 'topo' },
       h('h1', { id: 'titulo', text: 'Orçamento' }),
+      h('button', { 'class': 'led-btn', type: 'button', id: 'led', hidden: true, on: { click: abrirLed } }, h('span', { 'class': 'led' })),
       h('div', { 'class': 'acoes' }, h('span', { 'class': 'papel', id: 'papel', text: ROLE_TXT[state.role] || '' }), h('span', { id: 'fab-host' }), refresh));
     var banner = h('div', { 'class': 'faixa-offline', id: 'faixa', role: 'status', hidden: true });
     var main = h('main', { 'class': 'main', id: 'main' });
@@ -151,6 +152,33 @@
     if (spec) host.appendChild(h('button', { 'class': 'fab', type: 'button', title: spec.label, on: { click: spec.on } }, d.icon(spec.icon || 'plus'), h('span', { 'class': 'sr', text: spec.label })));
   };
 
+  // ── LED de alerta: vermelho se algum mês (do atual em diante) fica abaixo do saldo mínimo ──
+  function ledInfo() {
+    if (!state.data) return null;
+    var ultimo = null;
+    state.data.entries.forEach(function (e) { var m = e.month.slice(0, 7); if (!ultimo || m > ultimo) ultimo = m; });
+    return E.alertaSaldo(App.index(), state.data.settings, F.currentMonth(), ultimo);
+  }
+  function updateLed() {
+    var el = document.getElementById('led');
+    if (!el) return;
+    var a = null;
+    try { a = ledInfo(); } catch (e) {}
+    el.hidden = !a;
+    if (!a) return;
+    el.classList.toggle('alerta', a.meses.length > 0);
+    el.setAttribute('aria-label', a.meses.length ? 'Alerta: há mês com saldo abaixo de ' + F.money(a.minCents) : 'Nenhum mês abaixo de ' + F.money(a.minCents));
+  }
+  function abrirLed() {
+    var a = ledInfo();
+    if (!a) return;
+    var body = h('div', null, h('p', { text: a.meses.length
+      ? 'Saldo abaixo de ' + F.money(a.minCents) + ':'
+      : 'Nenhum mês fica abaixo de ' + F.money(a.minCents) + ' até ' + F.monthShort(a.ate) + '.' }));
+    a.meses.forEach(function (m) { body.appendChild(h('p', null, F.monthShort(m.month) + ': ', h('b', { text: F.money(m.saldo) }))); });
+    d.openSheet({ title: 'Alerta de saldo', body: body, focus: 'none' });
+  }
+
   // ── navegação e desenho ────────────────────────────────────────────────
   App.go = function (tab, opts) {
     opts = opts || {};
@@ -170,6 +198,7 @@
   };
   App.render = function (keepScroll) {
     avisosAtualizar();
+    updateLed();
     var main = document.getElementById('main');
     if (!main) return;
     var y = keepScroll ? window.scrollY : 0;

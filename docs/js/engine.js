@@ -402,6 +402,16 @@
     return { min: min, minMonth: minMonth, firstNeg: firstNeg, firstLow: firstLow, last: last };
   }
 
+  // LED de alerta do topo: olha do mês `from` até o último mês lançado (`last`), no mínimo 12 meses,
+  // e devolve os meses em que o saldo acumulado fica abaixo do saldo mínimo dos ajustes.
+  function alertaSaldo(idx, settings, from, last) {
+    var n = Math.max(12, last ? mi(last) - mi(from) + 1 : 0);
+    var tl = timeline(idx, settings, from, Math.min(120, n)), minC = minCents(settings);
+    return { minCents: minC, ate: tl[tl.length - 1].month,
+      meses: tl.filter(function (p) { return p.saldo != null && p.saldo < minC; })
+        .map(function (p) { return { month: p.month, saldo: p.saldo }; }) };
+  }
+
   // ── reserva de emergência (a parte "RESERVA DE EMERGÊNCIA" da aba ANÁLISE da planilha) ─────────────
   // Base mensal = soma dos itens de saída marcados como essenciais (média dos meses em que o item tem valor, nos 12 meses
   // a partir de `from`) + alimentação (settings.reserve_food, que não é um item do orçamento). Só junta números que o
@@ -835,6 +845,7 @@
     isLive: function (idx, month) { return liveAt(idx, mi(month)); },
     liveOf: function (idx) { return idx.live ? { month: ms(idx.live.m), cents: idx.live.cents, asOf: idx.live.asOf } : null; },
     monthView: monthView, totalsAt: totalsAt, timeline: timeline, statusOf: statusOf, summarize: summarize, reserva: reserva,
+    alertaSaldo: alertaSaldo,
     monthReport: monthReport, periodReport: periodReport,
     planEdit: planEdit, planSettle: planSettle, planCarryAuto: planCarryAuto, planCarry: planCarry, newOps: newOps,
     splitInstallments: splitInstallments, expandSpec: expandSpec, withSims: withSims,
